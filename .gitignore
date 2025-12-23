@@ -1,0 +1,42 @@
+# TTS Audio files (temporary)
+.claude/audio/*.aiff
+.claude/audio/*.wav
+.claude/audio/*.mp3
+
+# Background music tracks (large binary files)
+.claude/audio/tracks/
+
+# AgentVibes state files
+.claude/agentvibes-muted
+
+# Build artifacts
+zeude/neural-sync/dashboard/.next/
+node_modules/
+
+# Binary executables
+zeude/claude
+zeude/doctor
+zeude/dashboard
+
+# Release binaries (use GitHub releases instead)
+zeude/releases/*-darwin-*
+zeude/releases/*-linux-*
+zeude/releases/*-windows-*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# Environment
+.env
+.env.local
+.env.*.local

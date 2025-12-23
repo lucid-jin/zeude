@@ -1,0 +1,202 @@
+#!/bin/bash
+# Zeude Installation Script
+# Installs the claude shim and configures PATH for telemetry collection
+set -e
+
+# Configuration
+DOWNLOAD_BASE="${ZEUDE_DOWNLOAD_BASE:-https://cc.zep.work}"
+DEFAULT_ENDPOINT="https://otel2.zep.us/"
+DEFAULT_DASHBOARD="https://cc.zep.work"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+INSTALL_DIR="$HOME/.zeude/bin"
+CONFIG_DIR="$HOME/.zeude"
+
+echo -e "${GREEN}Zeude Installer${NC}"
+echo "======================================"
+
+# Detect OS and architecture
+detect_platform() {
+    local os arch
+    os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+    arch="$(uname -m)"
+
+    case "$os" in
+        darwin) os="darwin" ;;
+        linux) os="linux" ;;
+        *) echo -e "${RED}Unsupported OS: $os${NC}"; exit 1 ;;
+    esac
+
+    case "$arch" in
+        x86_64|amd64) arch="amd64" ;;
+        arm64|aarch64) arch="arm64" ;;
+        *) echo -e "${RED}Unsupported architecture: $arch${NC}"; exit 1 ;;
+    esac
+
+    echo "${os}-${arch}"
+}
+
+# 1. Detect platform
+echo -n "Detecting platform... "
+PLATFORM=$(detect_platform)
+echo -e "${GREEN}$PLATFORM${NC}"
+
+# 2. Find real claude location BEFORE we modify PATH
+echo -n "Finding claude binary... "
+REAL_CLAUDE=$(which claude 2>/dev/null || echo "")
+if [ -z "$REAL_CLAUDE" ]; then
+    echo -e "${RED}FAILED${NC}"
+    echo "Error: claude not found in PATH. Please install claude first."
+    echo "  Install: npm install -g @anthropic-ai/claude-code"
+    exit 1
+fi
+
+# Resolve symlinks to get the real path
+REAL_CLAUDE=$(readlink -f "$REAL_CLAUDE" 2>/dev/null || realpath "$REAL_CLAUDE" 2>/dev/null || echo "$REAL_CLAUDE")
+echo -e "${GREEN}$REAL_CLAUDE${NC}"
+
+# 3. Create directories
+echo -n "Creating directories... "
+mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
+echo -e "${GREEN}OK${NC}"
+
+# 4. Store real binary path
+echo -n "Storing real binary path... "
+echo "$REAL_CLAUDE" > "$CONFIG_DIR/real_binary_path"
+echo -e "${GREEN}OK${NC}"
+
+# 5. Download pre-built binaries
+echo -n "Downloading zeude shim... "
+SHIM_URL="$DOWNLOAD_BASE/releases/claude-$PLATFORM"
+if curl -fsSL "$SHIM_URL" -o "$INSTALL_DIR/claude" 2>/dev/null; then
+    chmod +x "$INSTALL_DIR/claude"
+    echo -e "${GREEN}OK${NC}"
+else
+    echo -e "${RED}FAILED${NC}"
+    echo "Error: Failed to download from $SHIM_URL"
+    exit 1
+fi
+
+echo -n "Downloading zeude doctor... "
+DOCTOR_URL="$DOWNLOAD_BASE/releases/zeude-$PLATFORM"
+if curl -fsSL "$DOCTOR_URL" -o "$INSTALL_DIR/zeude" 2>/dev/null; then
+    chmod +x "$INSTALL_DIR/zeude"
+    echo -e "${GREEN}OK${NC}"
+else
+    echo -e "${YELLOW}SKIPPED (optional)${NC}"
+fi
+
+# 6. Configure default endpoint and dashboard
+echo -n "Configuring defaults... "
+cat > "$CONFIG_DIR/config" << EOF
+endpoint=${ZEUDE_ENDPOINT:-$DEFAULT_ENDPOINT}
+dashboard_url=${ZEUDE_DASHBOARD_URL:-$DEFAULT_DASHBOARD}
+EOF
+echo -e "${GREEN}OK${NC}"
+
+# 7. Add to PATH (idempotent)
+PATH_EXPORT='export PATH="$HOME/.zeude/bin:$PATH"'
+
+# Detect shell config file
+if [ -n "$ZSH_VERSION" ] || [ -f "$HOME/.zshrc" ]; then
+    SHELL_RC="$HOME/.zshrc"
+elif [ -f "$HOME/.bashrc" ]; then
+    SHELL_RC="$HOME/.bashrc"
+elif [ -f "$HOME/.bash_profile" ]; then
+    SHELL_RC="$HOME/.bash_profile"
+else
+    SHELL_RC="$HOME/.profile"
+fi
+
+echo -n "Configuring shell ($SHELL_RC)... "
+if ! grep -q "zeude/bin" "$SHELL_RC" 2>/dev/null; then
+    echo "" >> "$SHELL_RC"
+    echo "# Zeude - Claude telemetry shim" >> "$SHELL_RC"
+    echo "$PATH_EXPORT" >> "$SHELL_RC"
+    echo -e "${GREEN}Added to PATH${NC}"
+else
+    echo -e "${YELLOW}Already configured${NC}"
+fi
+
+# 8. Install /zeude skill for Claude Code
+SKILL_DIR="$HOME/.claude/commands"
+echo -n "Installing /zeude skill... "
+mkdir -p "$SKILL_DIR"
+cat > "$SKILL_DIR/zeude.md" << 'SKILL_EOF'
+---
+name: zeude
+description: Open Zeude dashboard (auto-login)
+allowed-tools: Bash, Read
+---
+
+Open the Zeude monitoring dashboard in your browser with automatic authentication.
+
+## Steps
+
+1. **Read Agent Key**
+   - Read the agent key from `~/.zeude/credentials`
+   - The file contains `agent_key=zd_xxxxxxxx`
+
+2. **Get Dashboard URL**
+   - Read the server URL from `~/.zeude/config`
+   - Look for `dashboard_url=` line, default to `https://cc.zep.work`
+
+3. **Request One-Time Token**
+   - POST to `{dashboard_url}/api/auth/ott` with JSON body: `{"agentKey": "<agent_key>"}`
+   - Extract the `token` from the response
+
+4. **Open Browser**
+   - Open `{dashboard_url}/auth?ott={token}` in the default browser
+   - Use `open` on macOS, `xdg-open` on Linux, or `start` on Windows
+
+## Example Bash Commands
+
+```bash
+# Read agent key
+AGENT_KEY=$(grep "^agent_key=" ~/.zeude/credentials | cut -d'=' -f2)
+
+# Read dashboard URL (with default)
+DASHBOARD_URL=$(grep "^dashboard_url=" ~/.zeude/config 2>/dev/null | cut -d'=' -f2)
+DASHBOARD_URL=${DASHBOARD_URL:-https://cc.zep.work}
+
+# Get OTT
+OTT=$(curl -s -X POST "$DASHBOARD_URL/api/auth/ott" \
+  -H "Content-Type: application/json" \
+  -d "{\"agentKey\": \"$AGENT_KEY\"}" | jq -r '.token')
+
+# Open browser
+open "$DASHBOARD_URL/auth?ott=$OTT"
+```
+
+Execute these steps now using bash commands. If any step fails, explain the error to the user.
+SKILL_EOF
+echo -e "${GREEN}OK${NC}"
+
+# 9. Configure agent key if provided
+if [ -n "$ZEUDE_AGENT_KEY" ]; then
+    echo -n "Configuring agent key... "
+    echo "agent_key=$ZEUDE_AGENT_KEY" > "$CONFIG_DIR/credentials"
+    chmod 600 "$CONFIG_DIR/credentials"
+    echo -e "${GREEN}OK${NC}"
+fi
+
+# 10. Summary
+echo ""
+echo -e "${GREEN}Installation complete!${NC}"
+echo "======================================"
+echo "Real claude:  $REAL_CLAUDE"
+echo "Shim binary:  $INSTALL_DIR/claude"
+echo "Config dir:   $CONFIG_DIR"
+echo "Dashboard:    $DEFAULT_DASHBOARD"
+echo ""
+echo -e "${YELLOW}Next steps:${NC}"
+echo "  1. Restart your shell or run: ${BLUE}source $SHELL_RC${NC}"
+echo "  2. Run '${BLUE}zeude doctor${NC}' to verify installation"
+echo "  3. Run '${BLUE}claude${NC}' to start with telemetry enabled"
+echo "  4. Type '${BLUE}/zeude${NC}' in Claude to open the dashboard"
