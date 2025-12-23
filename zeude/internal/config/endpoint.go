@@ -12,7 +12,7 @@ const (
 	// DefaultCollectorEndpoint is the default OTel collector gRPC endpoint.
 	DefaultCollectorEndpoint = "https://otel2.zep.us/"
 	// DefaultDashboardURL is the default Zeude dashboard URL.
-	DefaultDashboardURL = "https://cc.zep.work"
+	DefaultDashboardURL = "https://cc.zep.works"
 	// DefaultHTTPPort is the default OTel collector HTTP port.
 	DefaultHTTPPort = "4318"
 	// DefaultGRPCPort is the default OTel collector gRPC port.

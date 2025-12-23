@@ -4,7 +4,7 @@ import type { NextRequest } from 'next/server'
 // Allowed origins for CORS
 const ALLOWED_ORIGINS = [
   'http://localhost:3000',
-  'https://cc.zep.work',
+  'https://cc.zep.works',
   'https://zeude.io',
   'https://dashboard.zeude.io',
 ]

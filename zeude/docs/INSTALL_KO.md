@@ -14,7 +14,7 @@ Claude Code 사용량을 모니터링하고 팀 전체의 토큰 사용 현황�
 터미널에서 아래 명령어 한 줄만 실행하세요:
 
 ```bash
-curl -fsSL https://cc.zep.work/releases/install.sh | bash
+curl -fsSL https://cc.zep.works/releases/install.sh | bash
 ```
 
 설치가 완료되면 다음과 같은 메시지가 표시됩니다:
@@ -78,7 +78,7 @@ claude
 
 Claude Code 내에서 `/zeude` 명령어를 입력하면 대시보드가 자동으로 열립니다.
 
-또는 직접 접속: **https://cc.zep.work**
+또는 직접 접속: **https://cc.zep.works**
 
 ## 문제 해결
 
@@ -107,7 +107,7 @@ source ~/.zshrc
 ```bash
 rm -rf ~/.zeude
 # 그 다음 설치 명령어 다시 실행
-curl -fsSL https://cc.zep.work/releases/install.sh | bash
+curl -fsSL https://cc.zep.works/releases/install.sh | bash
 ```
 
 ## 지원되는 환경

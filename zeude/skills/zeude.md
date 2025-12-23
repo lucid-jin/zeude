@@ -14,7 +14,7 @@ Open the Zeude monitoring dashboard in your browser with automatic authenticatio
 
 2. **Get Dashboard URL**
    - Read the server URL from `~/.zeude/config`
-   - Look for `dashboard_url=` line, default to `https://cc.zep.work`
+   - Look for `dashboard_url=` line, default to `https://cc.zep.works`
 
 3. **Request One-Time Token**
    - POST to `{dashboard_url}/api/auth/ott` with JSON body: `{"agentKey": "<agent_key>"}`
@@ -32,7 +32,7 @@ AGENT_KEY=$(grep "^agent_key=" ~/.zeude/credentials | cut -d'=' -f2)
 
 # Read dashboard URL (with default)
 DASHBOARD_URL=$(grep "^dashboard_url=" ~/.zeude/config 2>/dev/null | cut -d'=' -f2)
-DASHBOARD_URL=${DASHBOARD_URL:-https://cc.zep.work}
+DASHBOARD_URL=${DASHBOARD_URL:-https://cc.zep.works}
 
 # Get OTT
 OTT=$(curl -s -X POST "$DASHBOARD_URL/api/auth/ott" \
