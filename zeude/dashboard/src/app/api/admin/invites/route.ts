@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       return Response.json({ error: 'Failed to create invite', details: error.message }, { status: 500 })
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://zeude.io'
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://zeude.zep.work'
 
     return Response.json({
       token: invite.token,
