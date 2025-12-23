@@ -514,7 +514,7 @@ export default function AnalyticsPage() {
                         />
                         <Tooltip
                           contentStyle={{ background: 'hsl(var(--background))', border: '1px solid hsl(var(--border))' }}
-                          formatter={(value: number) => [`${value.toFixed(2)}x`, 'Growth Rate']}
+                          formatter={(value) => [`${(value as number)?.toFixed(2) ?? 0}x`, 'Growth Rate']}
                           labelFormatter={(label) => `Date: ${label}`}
                         />
                         <Line
@@ -561,10 +561,13 @@ export default function AnalyticsPage() {
                           />
                           <Tooltip
                             contentStyle={{ background: 'hsl(var(--background))', border: '1px solid hsl(var(--border))' }}
-                            formatter={(value: number, name: string) => [
-                              name === 'requests' ? value.toLocaleString() : formatNumber(value),
-                              name === 'requests' ? 'Requests' : name === 'inputTokens' ? 'Input Tokens' : 'Output Tokens'
-                            ]}
+                            formatter={(value, name) => {
+                              const v = value as number ?? 0;
+                              return [
+                                name === 'requests' ? v.toLocaleString() : formatNumber(v),
+                                name === 'requests' ? 'Requests' : name === 'inputTokens' ? 'Input Tokens' : 'Output Tokens'
+                              ];
+                            }}
                           />
                           <Bar dataKey="requests" name="requests">
                             {insights.toolUsage.map((_, index) => (

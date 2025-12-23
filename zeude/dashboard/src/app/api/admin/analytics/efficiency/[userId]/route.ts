@@ -67,12 +67,12 @@ export async function GET(
         query_params: { userId },
         format: 'JSONEachRow',
       })
-      const contextGrowthData = await contextGrowthResult.json<{
+      const contextGrowthData = (await contextGrowthResult.json()) as {
         date: string
         session_count: string
         avg_growth_rate: number
         avg_session_length: number
-      }[]>()
+      }[]
 
       // Query tool (MCP server) usage
       const toolUsageResult = await clickhouse.query({
@@ -93,12 +93,12 @@ export async function GET(
         query_params: { userId },
         format: 'JSONEachRow',
       })
-      const toolUsageData = await toolUsageResult.json<{
+      const toolUsageData = (await toolUsageResult.json()) as {
         tool: string
         requests: string
         input_tokens: string
         output_tokens: string
-      }[]>()
+      }[]
 
       // Query overall session stats
       const sessionStatsResult = await clickhouse.query({
@@ -114,11 +114,11 @@ export async function GET(
         query_params: { userId },
         format: 'JSONEachRow',
       })
-      const sessionStatsData = await sessionStatsResult.json<{
+      const sessionStatsData = (await sessionStatsResult.json()) as {
         total_sessions: string
         avg_session_length: number
         avg_growth_rate: number
-      }[]>()
+      }[]
 
       const insights: UserInsights = {
         userId,
