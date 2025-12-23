@@ -16,7 +16,6 @@ node_modules/
 # Binary executables
 zeude/claude
 zeude/doctor
-zeude/dashboard
 
 # Release binaries (use GitHub releases instead)
 zeude/releases/*-darwin-*
