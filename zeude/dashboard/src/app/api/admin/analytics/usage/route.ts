@@ -68,59 +68,53 @@ export async function GET(req: Request) {
     }
 
     try {
-      // Query raw logs for accurate cost_usd (same as daily page)
+      // Query MV for performance (cost_usd stored directly)
       const [summaryResult, trendResult, userResult] = await Promise.all([
-        // Summary query - from raw logs with cost_usd
+        // Summary query - from MV with cost_usd
         clickhouse.query({
           query: `
             SELECT
-              sum(toInt64OrZero(LogAttributes['input_tokens'])) as input_tokens,
-              sum(toInt64OrZero(LogAttributes['output_tokens'])) as output_tokens,
-              sum(toInt64OrZero(LogAttributes['cache_read_tokens'])) as cache_read_tokens,
-              sum(toFloat64OrZero(LogAttributes['cost_usd'])) as cost,
-              count() as request_count
-            FROM claude_code_logs
-            WHERE Timestamp >= now() - INTERVAL ${days} DAY
-              AND (toInt64OrZero(LogAttributes['input_tokens']) > 0
-                   OR toInt64OrZero(LogAttributes['output_tokens']) > 0)
+              sum(input_tokens) as input_tokens,
+              sum(output_tokens) as output_tokens,
+              sum(cache_read_tokens) as cache_read_tokens,
+              sum(cost_usd) as cost,
+              sum(request_count) as request_count
+            FROM token_usage_hourly
+            WHERE hour >= now() - INTERVAL ${days} DAY
           `,
           format: 'JSONEachRow',
         }),
 
-        // Trend query - daily aggregation with cost_usd
+        // Trend query - from MV with cost_usd
         clickhouse.query({
           query: `
             SELECT
-              formatDateTime(toDate(Timestamp), '%Y-%m-%d') as date,
-              sum(toInt64OrZero(LogAttributes['input_tokens'])) as input_tokens,
-              sum(toInt64OrZero(LogAttributes['output_tokens'])) as output_tokens,
-              sum(toInt64OrZero(LogAttributes['cache_read_tokens'])) as cache_read_tokens,
-              sum(toFloat64OrZero(LogAttributes['cost_usd'])) as cost
-            FROM claude_code_logs
-            WHERE Timestamp >= now() - INTERVAL ${days} DAY
-              AND (toInt64OrZero(LogAttributes['input_tokens']) > 0
-                   OR toInt64OrZero(LogAttributes['output_tokens']) > 0)
+              formatDateTime(toDate(hour), '%Y-%m-%d') as date,
+              sum(input_tokens) as input_tokens,
+              sum(output_tokens) as output_tokens,
+              sum(cache_read_tokens) as cache_read_tokens,
+              sum(cost_usd) as cost
+            FROM token_usage_hourly
+            WHERE hour >= now() - INTERVAL ${days} DAY
             GROUP BY date
             ORDER BY date
           `,
           format: 'JSONEachRow',
         }),
 
-        // User breakdown query - with cost_usd
+        // User breakdown query - from MV with cost_usd
         clickhouse.query({
           query: `
             SELECT
-              LogAttributes['user.email'] as user_email,
-              LogAttributes['user.id'] as user_id,
-              sum(toInt64OrZero(LogAttributes['input_tokens'])) as input_tokens,
-              sum(toInt64OrZero(LogAttributes['output_tokens'])) as output_tokens,
-              sum(toInt64OrZero(LogAttributes['cache_read_tokens'])) as cache_read_tokens,
-              sum(toFloat64OrZero(LogAttributes['cost_usd'])) as cost,
-              count() as request_count
-            FROM claude_code_logs
-            WHERE Timestamp >= now() - INTERVAL ${days} DAY
-              AND (toInt64OrZero(LogAttributes['input_tokens']) > 0
-                   OR toInt64OrZero(LogAttributes['output_tokens']) > 0)
+              user_email,
+              user_id,
+              sum(input_tokens) as input_tokens,
+              sum(output_tokens) as output_tokens,
+              sum(cache_read_tokens) as cache_read_tokens,
+              sum(cost_usd) as cost,
+              sum(request_count) as request_count
+            FROM token_usage_hourly
+            WHERE hour >= now() - INTERVAL ${days} DAY
             GROUP BY user_email, user_id
             ORDER BY input_tokens DESC
           `,

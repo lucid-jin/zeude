@@ -18,6 +18,7 @@ AS SELECT
     sum(toInt64OrZero(LogAttributes['output_tokens'])) as output_tokens,
     sum(toInt64OrZero(LogAttributes['cache_read_tokens'])) as cache_read_tokens,
     sum(toInt64OrZero(LogAttributes['cache_creation_tokens'])) as cache_creation_tokens,
+    sum(toFloat64OrZero(LogAttributes['cost_usd'])) as cost_usd,
     count() as request_count,
     sum(toInt64OrZero(LogAttributes['duration_ms'])) as total_duration_ms
 FROM claude_code_logs
