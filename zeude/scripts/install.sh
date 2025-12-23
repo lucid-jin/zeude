@@ -47,9 +47,27 @@ echo -n "Detecting platform... "
 PLATFORM=$(detect_platform)
 echo -e "${GREEN}$PLATFORM${NC}"
 
-# 2. Find real claude location BEFORE we modify PATH
+# 2. Find real claude location (excluding our shim)
 echo -n "Finding claude binary... "
-REAL_CLAUDE=$(which claude 2>/dev/null || echo "")
+
+# Remove our shim directory from PATH temporarily to find the real claude
+CLEAN_PATH=$(echo "$PATH" | tr ':' '\n' | grep -v "\.zeude/bin" | tr '\n' ':' | sed 's/:$//')
+REAL_CLAUDE=$(PATH="$CLEAN_PATH" which claude 2>/dev/null || echo "")
+
+# Also check common locations if not found
+if [ -z "$REAL_CLAUDE" ]; then
+    for candidate in \
+        "$HOME/.nvm/versions/node/"*/bin/claude \
+        /usr/local/bin/claude \
+        /opt/homebrew/bin/claude \
+        "$HOME/.npm-global/bin/claude"; do
+        if [ -x "$candidate" ] 2>/dev/null; then
+            REAL_CLAUDE="$candidate"
+            break
+        fi
+    done
+fi
+
 if [ -z "$REAL_CLAUDE" ]; then
     echo -e "${RED}FAILED${NC}"
     echo "Error: claude not found in PATH. Please install claude first."
@@ -59,6 +77,15 @@ fi
 
 # Resolve symlinks to get the real path
 REAL_CLAUDE=$(readlink -f "$REAL_CLAUDE" 2>/dev/null || realpath "$REAL_CLAUDE" 2>/dev/null || echo "$REAL_CLAUDE")
+
+# Final sanity check: make sure we didn't find our own shim
+if echo "$REAL_CLAUDE" | grep -q "\.zeude/bin"; then
+    echo -e "${RED}FAILED${NC}"
+    echo "Error: Could not find original claude binary (only found our shim)."
+    echo "Please reinstall claude: npm install -g @anthropic-ai/claude-code"
+    exit 1
+fi
+
 echo -e "${GREEN}$REAL_CLAUDE${NC}"
 
 # 3. Create directories
