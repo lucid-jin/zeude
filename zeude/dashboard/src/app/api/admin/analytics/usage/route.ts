@@ -92,7 +92,8 @@ export async function GET(req: Request) {
             SELECT
               formatDateTime(toDate(hour), '%Y-%m-%d') as date,
               sum(input_tokens) as input_tokens,
-              sum(output_tokens) as output_tokens
+              sum(output_tokens) as output_tokens,
+              sum(cache_read_tokens) as cache_read_tokens
             FROM token_usage_hourly
             WHERE hour >= now() - INTERVAL ${days} DAY
             GROUP BY date
@@ -137,6 +138,7 @@ export async function GET(req: Request) {
         date: string
         input_tokens: string
         output_tokens: string
+        cache_read_tokens: string
       }[]
       const userData = userDataRaw as {
         user_email: string
@@ -155,12 +157,19 @@ export async function GET(req: Request) {
       const totalRequests = parseInt(summary.total_requests) || 0
 
       // Process trend
-      const trend: TrendPoint[] = trendData.map(row => ({
-        date: row.date,
-        inputTokens: parseInt(row.input_tokens) || 0,
-        outputTokens: parseInt(row.output_tokens) || 0,
-        cost: ((parseInt(row.input_tokens) || 0) * 0.003 + (parseInt(row.output_tokens) || 0) * 0.015) / 1000,
-      }))
+      const trend: TrendPoint[] = trendData.map(row => {
+        const input = parseInt(row.input_tokens) || 0
+        const output = parseInt(row.output_tokens) || 0
+        const cacheRead = parseInt(row.cache_read_tokens) || 0
+        const nonCached = Math.max(0, input - cacheRead)
+        const cost = ((cacheRead * 0.0003) + (nonCached * 0.003) + (output * 0.015)) / 1000
+        return {
+          date: row.date,
+          inputTokens: input,
+          outputTokens: output,
+          cost: Math.round(cost * 100) / 100,
+        }
+      })
 
       // Process users
       const byUser: UserUsage[] = userData.map(row => {
@@ -168,9 +177,13 @@ export async function GET(req: Request) {
         const outputTokens = parseInt(row.output_tokens) || 0
         const cacheReadTokens = parseInt(row.cache_read_tokens) || 0
         const requestCount = parseInt(row.request_count) || 0
-        const totalProcessed = inputTokens + cacheReadTokens
-        const userCacheRate = totalProcessed > 0 ? cacheReadTokens / totalProcessed : 0
-        const userCost = (inputTokens * 0.003 + outputTokens * 0.015) / 1000
+
+        // Cache rate: cache_read / input (input already includes cache_read)
+        const userCacheRate = inputTokens > 0 ? cacheReadTokens / inputTokens : 0
+
+        // Cost with cache discount
+        const nonCached = Math.max(0, inputTokens - cacheReadTokens)
+        const userCost = ((cacheReadTokens * 0.0003) + (nonCached * 0.003) + (outputTokens * 0.015)) / 1000
 
         return {
           userId: row.user_id || row.user_email,
@@ -185,9 +198,17 @@ export async function GET(req: Request) {
       })
 
       // Calculate totals
-      const estimatedCost = (totalInput * 0.003 + totalOutput * 0.015) / 1000
-      const totalTokensProcessed = totalInput + totalCacheRead
-      const cacheHitRate = totalTokensProcessed > 0 ? totalCacheRead / totalTokensProcessed : 0
+      // Note: input_tokens from Claude API already INCLUDES cache_read_tokens
+      // So cache_hit_rate = cache_read / input (not cache_read / (input + cache_read))
+      const cacheHitRate = totalInput > 0 ? totalCacheRead / totalInput : 0
+
+      // Cost calculation with cache discount
+      // Cache reads: $0.30/1M, Regular input: $3/1M, Output: $15/1M
+      const nonCachedInput = Math.max(0, totalInput - totalCacheRead)
+      const cacheReadCost = (totalCacheRead * 0.0003) / 1000
+      const inputCost = (nonCachedInput * 0.003) / 1000
+      const outputCost = (totalOutput * 0.015) / 1000
+      const estimatedCost = cacheReadCost + inputCost + outputCost
 
       const response: UsageResponse = {
         summary: {
