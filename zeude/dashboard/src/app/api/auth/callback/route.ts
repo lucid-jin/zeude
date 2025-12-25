@@ -14,11 +14,19 @@ interface OttRecord {
   } | null
 }
 
+// Get the proper base URL from request headers (handles reverse proxy)
+function getBaseUrl(request: NextRequest): string {
+  const proto = request.headers.get('x-forwarded-proto') || 'https'
+  const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || 'cc.zep.works'
+  return `${proto}://${host}`
+}
+
 export async function GET(request: NextRequest) {
   const ott = request.nextUrl.searchParams.get('ott')
+  const baseUrl = getBaseUrl(request)
 
   if (!ott) {
-    return NextResponse.redirect(new URL('/auth?error=missing_token', request.url))
+    return NextResponse.redirect(new URL('/auth?error=missing_token', baseUrl))
   }
 
   const supabase = createServerClient()
@@ -34,7 +42,7 @@ export async function GET(request: NextRequest) {
   const ottRecord = data as OttRecord | null
 
   if (!ottRecord) {
-    return NextResponse.redirect(new URL('/auth?error=invalid_token', request.url))
+    return NextResponse.redirect(new URL('/auth?error=invalid_token', baseUrl))
   }
 
   // Create session (7 days)
@@ -49,7 +57,7 @@ export async function GET(request: NextRequest) {
 
   if (sessionError) {
     console.error('Failed to create session:', sessionError)
-    return NextResponse.redirect(new URL('/auth?error=session_error', request.url))
+    return NextResponse.redirect(new URL('/auth?error=session_error', baseUrl))
   }
 
   console.log('[AUTH] Session created successfully:', {
@@ -62,7 +70,7 @@ export async function GET(request: NextRequest) {
   await supabase.from('zeude_one_time_tokens').delete().eq('id', ottRecord.id)
 
   // Set cookie on the redirect response
-  const response = NextResponse.redirect(new URL('/', request.url))
+  const response = NextResponse.redirect(new URL('/', baseUrl))
   response.cookies.set('session', sessionToken, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
