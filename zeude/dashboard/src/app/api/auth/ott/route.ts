@@ -2,7 +2,7 @@ import { createServerClient } from '@/lib/supabase'
 import { randomBytes } from 'crypto'
 import { rateLimit, getClientIP } from '@/lib/rate-limit'
 
-const AGENT_KEY_PATTERN = /^ns_[a-zA-Z0-9]{64}$/
+const AGENT_KEY_PATTERN = /^zd_[a-f0-9]{64}$/
 
 export async function POST(req: Request) {
   try {
