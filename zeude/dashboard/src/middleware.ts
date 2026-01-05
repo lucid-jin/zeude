@@ -5,8 +5,6 @@ import type { NextRequest } from 'next/server'
 const ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'https://cc.zep.works',
-  'https://zeude.io',
-  'https://dashboard.zeude.io',
 ]
 
 // Check if origin is allowed

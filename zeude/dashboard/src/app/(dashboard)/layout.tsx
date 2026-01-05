@@ -2,6 +2,7 @@ import { requireAuth } from '@/lib/session'
 import { DashboardNav } from '@/components/dashboard/nav'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Separator } from '@/components/ui/separator'
+import { ChatWidgetWrapper } from '@/components/chat/chat-widget-wrapper'
 
 export default async function DashboardLayout({
   children,
@@ -49,6 +50,9 @@ export default async function DashboardLayout({
       <main className="flex-1 p-8 overflow-auto">
         {children}
       </main>
+
+      {/* Floating AI Chatbot */}
+      <ChatWidgetWrapper />
     </div>
   )
 }

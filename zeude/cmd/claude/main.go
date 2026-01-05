@@ -8,26 +8,30 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/zeude/zeude/internal/autoupdate"
 	"github.com/zeude/zeude/internal/config"
 	"github.com/zeude/zeude/internal/mcpconfig"
 	"github.com/zeude/zeude/internal/resolver"
 )
 
 func main() {
-	// 1. Find real claude binary
+	// 1. Check for updates (fail-open, runs in background concept but blocking for simplicity)
+	autoupdate.Check()
+
+	// 2. Find real claude binary
 	realClaude, err := resolver.FindRealBinary()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "zeude: %v\n", err)
 		os.Exit(1)
 	}
 
-	// 2. Sync MCP configuration from dashboard (fail-open)
+	// 3. Sync MCP configuration from dashboard (fail-open)
 	mcpconfig.Sync()
 
-	// 3. Inject telemetry environment variables (only if not already set)
+	// 4. Inject telemetry environment variables (only if not already set)
 	injectTelemetryEnv()
 
-	// 4. Exec real claude (replaces this process - no PTY needed!)
+	// 5. Exec real claude (replaces this process - no PTY needed!)
 	// This is fail-open: if syscall.Exec fails, we exit with error
 	err = syscall.Exec(realClaude, os.Args, os.Environ())
 	if err != nil {
@@ -48,7 +52,8 @@ func injectTelemetryEnv() {
 	setEnvIfEmpty("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
 
 	// Configure OTel protocol and exporters
-	setEnvIfEmpty("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+	// Use http/protobuf instead of grpc for better compatibility
+	setEnvIfEmpty("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 	setEnvIfEmpty("OTEL_METRICS_EXPORTER", "otlp")
 	setEnvIfEmpty("OTEL_LOGS_EXPORTER", "otlp")
 	setEnvIfEmpty("OTEL_TRACES_EXPORTER", "otlp")

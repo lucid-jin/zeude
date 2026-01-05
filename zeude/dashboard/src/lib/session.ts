@@ -13,8 +13,35 @@ interface SessionWithUser {
   user: User
 }
 
+// Development mode mock user (skip auth locally)
+// Use MOCK_EMAIL env var to query real data from ClickHouse
+const getDevMockSession = (): SessionWithUser => ({
+  id: 'dev-session',
+  token: 'dev-token',
+  user_id: 'dev-user',
+  expires_at: '2099-12-31T23:59:59Z',
+  created_at: new Date().toISOString(),
+  user: {
+    id: 'dev-user',
+    email: process.env.MOCK_EMAIL || 'dev@localhost',
+    name: 'Dev User',
+    agent_key: 'zd_dev',
+    team: process.env.MOCK_TEAM || 'dev',
+    role: 'admin',
+    status: 'active',
+    invited_by: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+})
+
 // React cache로 동일 요청 내에서 세션 조회 중복 방지
 export const getSession = cache(async (): Promise<SessionWithUser | null> => {
+  // Skip auth in development mode
+  if (process.env.NODE_ENV === 'development' && process.env.SKIP_AUTH === 'true') {
+    return getDevMockSession()
+  }
+
   const cookieStore = await cookies()
   const sessionToken = cookieStore.get('session')?.value
 

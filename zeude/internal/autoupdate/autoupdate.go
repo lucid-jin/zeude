@@ -1,0 +1,209 @@
+// Package autoupdate handles self-updating of the zeude shim binary.
+package autoupdate
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// Version is set at build time via -ldflags
+var Version = "dev"
+
+const (
+	checkInterval    = 24 * time.Hour
+	updateTimeout    = 30 * time.Second
+	defaultUpdateURL = "https://cc.zep.works/releases"
+)
+
+// Check checks for updates and self-updates if a newer version is available.
+// This is fail-open: any error is logged and execution continues.
+func Check() {
+	if Version == "dev" {
+		// Skip update check for development builds
+		return
+	}
+
+	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
+	lastCheckFile := filepath.Join(configDir, "last_update_check")
+
+	// Check if we should skip (checked recently)
+	if shouldSkip(lastCheckFile) {
+		return
+	}
+
+	// Update last check time (do this first to avoid repeated checks on failure)
+	updateLastCheckTime(lastCheckFile)
+
+	// Check remote version
+	remoteVersion, err := fetchRemoteVersion()
+	if err != nil {
+		log.Printf("[zeude-update] failed to check version: %v", err)
+		return
+	}
+
+	// Compare versions
+	if !isNewer(remoteVersion, Version) {
+		return
+	}
+
+	log.Printf("[zeude-update] new version available: %s (current: %s)", remoteVersion, Version)
+
+	// Perform update
+	if err := performUpdate(); err != nil {
+		log.Printf("[zeude-update] update failed: %v", err)
+		return
+	}
+
+	log.Printf("[zeude-update] successfully updated to %s", remoteVersion)
+}
+
+// shouldSkip returns true if we checked recently (within checkInterval)
+func shouldSkip(lastCheckFile string) bool {
+	info, err := os.Stat(lastCheckFile)
+	if err != nil {
+		return false // File doesn't exist, should check
+	}
+	return time.Since(info.ModTime()) < checkInterval
+}
+
+// updateLastCheckTime updates the last check timestamp file
+func updateLastCheckTime(lastCheckFile string) {
+	// Touch the file
+	f, err := os.Create(lastCheckFile)
+	if err == nil {
+		f.Close()
+	}
+}
+
+// fetchRemoteVersion fetches the latest version from the server
+func fetchRemoteVersion() (string, error) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(defaultUpdateURL + "/version.txt")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("server returned %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(body)), nil
+}
+
+// isNewer returns true if remote version is newer than local
+func isNewer(remote, local string) bool {
+	// Strip 'v' prefix if present
+	remote = strings.TrimPrefix(remote, "v")
+	local = strings.TrimPrefix(local, "v")
+
+	// Simple string comparison for semver (works for x.y.z format)
+	remoteParts := strings.Split(remote, ".")
+	localParts := strings.Split(local, ".")
+
+	for i := 0; i < len(remoteParts) && i < len(localParts); i++ {
+		if remoteParts[i] > localParts[i] {
+			return true
+		}
+		if remoteParts[i] < localParts[i] {
+			return false
+		}
+	}
+
+	return len(remoteParts) > len(localParts)
+}
+
+// performUpdate downloads and replaces the current binary
+func performUpdate() error {
+	// Determine platform
+	platform := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
+	binaryURL := fmt.Sprintf("%s/claude-%s", defaultUpdateURL, platform)
+
+	// Get current executable path
+	execPath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("failed to get executable path: %w", err)
+	}
+
+	// Resolve symlinks
+	execPath, err = filepath.EvalSymlinks(execPath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve symlinks: %w", err)
+	}
+
+	// Download new binary to temp file
+	client := &http.Client{Timeout: updateTimeout}
+	resp, err := client.Get(binaryURL)
+	if err != nil {
+		return fmt.Errorf("failed to download: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download failed with status %d", resp.StatusCode)
+	}
+
+	// Create temp file in same directory (for atomic rename)
+	tmpFile, err := os.CreateTemp(filepath.Dir(execPath), "claude-update-*")
+	if err != nil {
+		return fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+
+	// Clean up temp file on failure
+	success := false
+	defer func() {
+		if !success {
+			os.Remove(tmpPath)
+		}
+	}()
+
+	// Copy downloaded content
+	_, err = io.Copy(tmpFile, resp.Body)
+	tmpFile.Close()
+	if err != nil {
+		return fmt.Errorf("failed to write update: %w", err)
+	}
+
+	// Make executable
+	if err := os.Chmod(tmpPath, 0755); err != nil {
+		return fmt.Errorf("failed to chmod: %w", err)
+	}
+
+	// Backup current binary
+	backupPath := execPath + ".old"
+	os.Remove(backupPath) // Remove old backup if exists
+	if err := os.Rename(execPath, backupPath); err != nil {
+		return fmt.Errorf("failed to backup current binary: %w", err)
+	}
+
+	// Move new binary into place
+	if err := os.Rename(tmpPath, execPath); err != nil {
+		// Try to restore backup
+		os.Rename(backupPath, execPath)
+		return fmt.Errorf("failed to install update: %w", err)
+	}
+
+	// Clean up backup (on success, old binary is no longer needed)
+	os.Remove(backupPath)
+
+	success = true
+	return nil
+}
+
+// GetVersion returns the current version
+func GetVersion() string {
+	return Version
+}

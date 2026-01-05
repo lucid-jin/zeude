@@ -53,7 +53,7 @@ export async function GET(
     // Find user by agent key
     const { data: user, error: userError } = await supabase
       .from('zeude_users')
-      .select('id, team, status')
+      .select('id, email, team, status')
       .eq('agent_key', agentKey)
       .single()
 
@@ -86,6 +86,17 @@ export async function GET(
     if (skillsError) {
       console.error('Failed to fetch skills:', skillsError)
       // Non-fatal: continue without skills
+    }
+
+    // Get Hooks for this user's team
+    const { data: hooks, error: hooksError } = await supabase
+      .from('zeude_hooks')
+      .select('id, name, event, description, script_content, script_type, env, is_global, teams')
+      .eq('status', 'active')
+
+    if (hooksError) {
+      console.error('Failed to fetch hooks:', hooksError)
+      // Non-fatal: continue without hooks
     }
 
     // Filter servers: global OR user's team in teams array
@@ -138,12 +149,35 @@ export async function GET(
       content: skill.content,
     }))
 
+    // Filter hooks: global OR user's team in teams array
+    const applicableHooks = (hooks || []).filter(hook => {
+      if (hook.is_global) return true
+      if (Array.isArray(hook.teams) && hook.teams.includes(user.team)) return true
+      return false
+    })
+
+    // Format hooks for CLI
+    const hooksList = applicableHooks.map(hook => ({
+      id: hook.id,
+      name: hook.name,
+      event: hook.event,
+      description: hook.description,
+      script: hook.script_content,
+      scriptType: hook.script_type,
+      env: hook.env || {},
+    }))
+
     return Response.json({
       mcpServers,
       skills: skillsList,
+      hooks: hooksList,
       configVersion: new Date().toISOString(),
       serverCount: applicableServers.length,
       skillCount: skillsList.length,
+      hookCount: hooksList.length,
+      // User info for hook env var injection
+      userEmail: user.email,
+      team: user.team || 'default',
     })
   } catch (err) {
     console.error('Config fetch error:', err)

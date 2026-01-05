@@ -15,6 +15,10 @@ const envSchema = z.object({
   // App
   NODE_ENV: z.enum(['development', 'production', 'test']).optional().default('development'),
   NEXT_PUBLIC_APP_URL: z.string().url().optional().default('http://localhost:3000'),
+
+  // OpenRouter
+  OPENROUTER_API_KEY: z.string().optional(),
+  OPENROUTER_MODEL: z.string().optional().default('anthropic/claude-3.5-sonnet'),
 })
 
 export type Env = z.infer<typeof envSchema>

@@ -4,14 +4,21 @@ import { rateLimit } from '@/lib/rate-limit'
 // Agent key format: zd_ followed by 64 hex characters
 const AGENT_KEY_PATTERN = /^zd_[a-f0-9]{64}$/
 
-interface InstallStatusItem {
+interface McpInstallStatusItem {
   serverName: string
   installed: boolean
   version?: string
 }
 
+interface HookInstallStatusItem {
+  hookId: string
+  installed: boolean
+  version?: string
+}
+
 interface InstallStatusPayload {
-  installStatus: InstallStatusItem[]
+  installStatus?: McpInstallStatusItem[]
+  hookInstallStatus?: HookInstallStatusItem[]
 }
 
 // POST: Receive installation status from CLI
@@ -72,8 +79,8 @@ export async function POST(
     // Parse request body
     const body: InstallStatusPayload = await req.json()
 
-    if (!body.installStatus || !Array.isArray(body.installStatus)) {
-      return Response.json({ error: 'Invalid payload' }, { status: 400 })
+    if (!body.installStatus && !body.hookInstallStatus) {
+      return Response.json({ error: 'Invalid payload: requires installStatus or hookInstallStatus' }, { status: 400 })
     }
 
     // Get MCP servers to map server names to IDs
@@ -96,42 +103,75 @@ export async function POST(
       serverNameToId[server.name] = server.id
     }
 
-    // Upsert install status records
+    // Upsert MCP install status records
     const now = new Date().toISOString()
-    const upsertData = []
+    const mcpUpsertData = []
 
-    for (const item of body.installStatus) {
-      const serverId = serverNameToId[item.serverName]
-      if (!serverId) {
-        // Server name not found, skip
-        continue
+    if (body.installStatus && Array.isArray(body.installStatus)) {
+      for (const item of body.installStatus) {
+        const serverId = serverNameToId[item.serverName]
+        if (!serverId) {
+          // Server name not found, skip
+          continue
+        }
+
+        mcpUpsertData.push({
+          user_id: user.id,
+          mcp_server_id: serverId,
+          installed: item.installed,
+          version: item.version || null,
+          last_checked_at: now,
+        })
       }
 
-      upsertData.push({
-        user_id: user.id,
-        mcp_server_id: serverId,
-        installed: item.installed,
-        version: item.version || null,
-        last_checked_at: now,
-      })
+      if (mcpUpsertData.length > 0) {
+        const { error: upsertError } = await supabase
+          .from('zeude_mcp_install_status')
+          .upsert(mcpUpsertData, {
+            onConflict: 'user_id,mcp_server_id',
+          })
+
+        if (upsertError) {
+          console.error('Failed to upsert MCP install status:', upsertError)
+          return Response.json({ error: 'Failed to save MCP status' }, { status: 500 })
+        }
+      }
     }
 
-    if (upsertData.length > 0) {
-      const { error: upsertError } = await supabase
-        .from('zeude_mcp_install_status')
-        .upsert(upsertData, {
-          onConflict: 'user_id,mcp_server_id',
-        })
+    // Upsert Hook install status records
+    const hookUpsertData = []
 
-      if (upsertError) {
-        console.error('Failed to upsert install status:', upsertError)
-        return Response.json({ error: 'Failed to save status' }, { status: 500 })
+    if (body.hookInstallStatus && Array.isArray(body.hookInstallStatus)) {
+      for (const item of body.hookInstallStatus) {
+        if (!item.hookId) continue
+
+        hookUpsertData.push({
+          user_id: user.id,
+          hook_id: item.hookId,
+          installed: item.installed,
+          version: item.version || null,
+          last_checked_at: now,
+        })
+      }
+
+      if (hookUpsertData.length > 0) {
+        const { error: upsertError } = await supabase
+          .from('zeude_hook_install_status')
+          .upsert(hookUpsertData, {
+            onConflict: 'user_id,hook_id',
+          })
+
+        if (upsertError) {
+          console.error('Failed to upsert hook install status:', upsertError)
+          return Response.json({ error: 'Failed to save hook status' }, { status: 500 })
+        }
       }
     }
 
     return Response.json({
       success: true,
-      updated: upsertData.length
+      mcpUpdated: mcpUpsertData.length,
+      hooksUpdated: hookUpsertData.length,
     })
   } catch (err) {
     console.error('Status update error:', err)

@@ -1,0 +1,27 @@
+-- AI Prompts Table
+-- Stores all user prompts from Claude Code for analytics and AI coaching
+-- Data is inserted via the prompt-logger hook on UserPromptSubmit event
+
+CREATE TABLE IF NOT EXISTS ai_prompts (
+    prompt_id UUID DEFAULT generateUUIDv4(),
+    session_id String,
+    user_email LowCardinality(String),
+    team LowCardinality(String),
+
+    timestamp DateTime64(3),
+    prompt_text String,
+    prompt_length UInt32,
+
+    -- Context
+    project_path String,
+    working_directory String,
+
+    -- Indexing for efficient queries
+    INDEX idx_user_time (user_email, timestamp) TYPE minmax GRANULARITY 1,
+    INDEX idx_team (team) TYPE bloom_filter GRANULARITY 1,
+    INDEX idx_prompt_text (prompt_text) TYPE tokenbf_v1(10240, 3, 0) GRANULARITY 1
+)
+ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(timestamp)
+ORDER BY (user_email, timestamp)
+TTL toDateTime(timestamp) + INTERVAL 180 DAY;

@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
-import { LayoutDashboard, History, BarChart3, Settings, LogOut, Users, Server, Trophy } from 'lucide-react'
+import { LayoutDashboard, History, BarChart3, Settings, LogOut, Users, Server, Trophy, Zap, Command } from 'lucide-react'
 
 const navItems = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
@@ -15,6 +15,8 @@ const navItems = [
 const adminItems = [
   { href: '/admin/team', label: 'Team', icon: Users },
   { href: '/admin/mcp', label: 'MCP Servers', icon: Server },
+  { href: '/admin/skills', label: 'Skills', icon: Command },
+  { href: '/admin/hooks', label: 'Hooks', icon: Zap },
 ]
 
 interface DashboardNavProps {

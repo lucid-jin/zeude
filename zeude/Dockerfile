@@ -3,22 +3,29 @@ FROM golang:1.23-alpine AS go-builder
 
 WORKDIR /go-src
 
+# Version for auto-update (format: YYYYMMDD.HHMM)
+ARG VERSION
+RUN if [ -z "$VERSION" ]; then VERSION=$(date -u +%Y%m%d.%H%M); fi && echo $VERSION > /tmp/version
+
 # Copy Go source
 COPY cmd ./cmd
 COPY internal ./internal
 COPY go.mod ./
 COPY go.su[m] ./
 
-# Build for all platforms
-RUN mkdir -p /releases && \
-    GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o /releases/claude-darwin-amd64 ./cmd/claude && \
-    GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o /releases/claude-darwin-arm64 ./cmd/claude && \
-    GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /releases/claude-linux-amd64 ./cmd/claude && \
-    GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /releases/claude-linux-arm64 ./cmd/claude && \
+# Build for all platforms with version embedded
+RUN VERSION=$(cat /tmp/version) && \
+    LDFLAGS="-s -w -X github.com/zeude/zeude/internal/autoupdate.Version=$VERSION" && \
+    mkdir -p /releases && \
+    GOOS=darwin GOARCH=amd64 go build -ldflags="$LDFLAGS" -o /releases/claude-darwin-amd64 ./cmd/claude && \
+    GOOS=darwin GOARCH=arm64 go build -ldflags="$LDFLAGS" -o /releases/claude-darwin-arm64 ./cmd/claude && \
+    GOOS=linux GOARCH=amd64 go build -ldflags="$LDFLAGS" -o /releases/claude-linux-amd64 ./cmd/claude && \
+    GOOS=linux GOARCH=arm64 go build -ldflags="$LDFLAGS" -o /releases/claude-linux-arm64 ./cmd/claude && \
     GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o /releases/zeude-darwin-amd64 ./cmd/doctor && \
     GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o /releases/zeude-darwin-arm64 ./cmd/doctor && \
     GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /releases/zeude-linux-amd64 ./cmd/doctor && \
-    GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /releases/zeude-linux-arm64 ./cmd/doctor
+    GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /releases/zeude-linux-arm64 ./cmd/doctor && \
+    echo "$VERSION" > /releases/version.txt
 
 # Copy install script
 COPY scripts/install.sh /releases/install.sh

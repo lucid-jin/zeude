@@ -237,3 +237,49 @@ export interface UpdateSkill {
   is_global?: boolean
   status?: SkillStatus
 }
+
+// Hooks types
+export type HookStatus = 'active' | 'inactive'
+export type HookEvent = 'UserPromptSubmit' | 'Stop' | 'PreToolUse' | 'PostToolUse' | 'Notification' | 'SubagentStop'
+export type HookScriptType = 'bash' | 'python' | 'node'
+
+export interface Hook {
+  id: string
+  name: string
+  event: HookEvent
+  description: string | null
+  script_content: string
+  script_type: HookScriptType
+  env: Record<string, string>
+  teams: string[]
+  is_global: boolean
+  status: HookStatus
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface NewHook {
+  name: string
+  event: HookEvent
+  description?: string | null
+  script_content: string
+  script_type?: HookScriptType
+  env?: Record<string, string>
+  teams?: string[]
+  is_global?: boolean
+  status?: HookStatus
+  created_by?: string | null
+}
+
+export interface UpdateHook {
+  name?: string
+  event?: HookEvent
+  description?: string | null
+  script_content?: string
+  script_type?: HookScriptType
+  env?: Record<string, string>
+  teams?: string[]
+  is_global?: boolean
+  status?: HookStatus
+}

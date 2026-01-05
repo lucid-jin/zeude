@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,13 +20,15 @@ import (
 
 const (
 	// DefaultDashboardURL is the default Zeude dashboard URL.
-	DefaultDashboardURL = "https://zeude.io"
+	DefaultDashboardURL = "https://cc.zep.works"
 	// ConfigFetchTimeout is the maximum time to wait for config fetch.
 	ConfigFetchTimeout = 2500 * time.Millisecond
 	// CacheFile is the cached config file name.
 	CacheFile = "config-cache.json"
 	// ManagedKeysFile tracks which MCP keys are managed by Zeude.
 	ManagedKeysFile = "managed-keys.json"
+	// ManagedHooksFile tracks which hook files are managed by Zeude.
+	ManagedHooksFile = "managed-hooks.json"
 	// CacheTTL defines how long cached config remains valid.
 	CacheTTL = 48 * time.Hour
 	// MaxResponseSize limits API response to prevent DoS (1MB).
@@ -34,6 +37,52 @@ const (
 
 // debugLog controls whether debug logging is enabled.
 var debugLog = os.Getenv("ZEUDE_DEBUG") == "1"
+
+// envKeyRegex validates environment variable names.
+// Must start with letter or underscore, followed by letters, digits, or underscores.
+var envKeyRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// isValidEnvKey checks if the key is a valid environment variable name.
+func isValidEnvKey(key string) bool {
+	return envKeyRegex.MatchString(key)
+}
+
+// escapeShellValue escapes special characters for use in double-quoted shell strings.
+// Characters that need escaping inside double quotes: \, $, `, ", !
+func escapeShellValue(s string) string {
+	// Order matters: escape backslash first
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `$`, `\$`)
+	s = strings.ReplaceAll(s, "`", "\\`")
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, `!`, `\!`)
+	return s
+}
+
+// escapePythonValue escapes special characters for Python string literals (single-quoted).
+func escapePythonValue(s string) string {
+	// Order matters: escape backslash first
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	// Escape newlines to prevent SyntaxError in string literals
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	return s
+}
+
+// escapeJSValue escapes special characters for JavaScript string literals (single-quoted).
+func escapeJSValue(s string) string {
+	// Order matters: escape backslash first
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	// Escape newlines and carriage returns
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	// Escape Unicode line terminators (JS treats these as line breaks)
+	s = strings.ReplaceAll(s, "\u2028", `\u2028`)
+	s = strings.ReplaceAll(s, "\u2029", `\u2029`)
+	return s
+}
 
 // logDebug logs a debug message if debug logging is enabled.
 func logDebug(format string, args ...interface{}) {
@@ -64,11 +113,26 @@ type MCPServer struct {
 	Env     map[string]string `json:"env,omitempty"`
 }
 
+// Hook represents a Claude Code hook configuration.
+type Hook struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Event       string            `json:"event"`
+	Description string            `json:"description,omitempty"`
+	Script      string            `json:"script"`
+	ScriptType  string            `json:"scriptType"`
+	Env         map[string]string `json:"env,omitempty"`
+}
+
 // ConfigResponse is the response from the config API.
 type ConfigResponse struct {
 	MCPServers    map[string]MCPServer `json:"mcpServers"`
+	Hooks         []Hook               `json:"hooks"`
 	ConfigVersion string               `json:"configVersion"`
 	ServerCount   int                  `json:"serverCount"`
+	HookCount     int                  `json:"hookCount"`
+	UserEmail     string               `json:"userEmail,omitempty"`
+	Team          string               `json:"team,omitempty"`
 }
 
 // CachedConfig wraps ConfigResponse with cache metadata.
@@ -82,6 +146,12 @@ type CachedConfig struct {
 // ManagedKeys tracks which MCP server keys are managed by Zeude.
 type ManagedKeys struct {
 	Keys      []string  `json:"keys"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ManagedHooks tracks which hook files are managed by Zeude.
+type ManagedHooks struct {
+	Hooks     []string  `json:"hooks"` // file paths
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
@@ -228,6 +298,15 @@ func getManagedKeysPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(zeudePath, ManagedKeysFile), nil
+}
+
+// getManagedHooksPath returns the path to the managed hooks file.
+func getManagedHooksPath() (string, error) {
+	zeudePath, err := getZeudePath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(zeudePath, ManagedHooksFile), nil
 }
 
 // ensureZeudeDir creates ~/.zeude directory with proper permissions.
@@ -388,12 +467,20 @@ func clearCache() {
 		logDebug("cache cleared")
 	}
 
-	managedPath, err := getManagedKeysPath()
+	managedKeysPath, err := getManagedKeysPath()
 	if err != nil {
 		return
 	}
-	if err := os.Remove(managedPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(managedKeysPath); err != nil && !os.IsNotExist(err) {
 		logError("failed to clear managed keys: %v", err)
+	}
+
+	managedHooksPath, err := getManagedHooksPath()
+	if err != nil {
+		return
+	}
+	if err := os.Remove(managedHooksPath); err != nil && !os.IsNotExist(err) {
+		logError("failed to clear managed hooks: %v", err)
 	}
 }
 
@@ -434,6 +521,50 @@ func saveManagedKeys(keys []string) error {
 	}
 
 	managedPath, err := getManagedKeysPath()
+	if err != nil {
+		return err
+	}
+
+	return writeFileAtomic(managedPath, data, 0600)
+}
+
+// loadManagedHooks loads the list of previously synced hook file paths.
+func loadManagedHooks() []string {
+	managedPath, err := getManagedHooksPath()
+	if err != nil {
+		return nil
+	}
+
+	data, err := os.ReadFile(managedPath)
+	if err != nil {
+		return nil
+	}
+
+	var managed ManagedHooks
+	if err := json.Unmarshal(data, &managed); err != nil {
+		return nil
+	}
+
+	return managed.Hooks
+}
+
+// saveManagedHooks saves the list of currently synced hook file paths.
+func saveManagedHooks(hooks []string) error {
+	if err := ensureZeudeDir(); err != nil {
+		return err
+	}
+
+	managed := ManagedHooks{
+		Hooks:     hooks,
+		UpdatedAt: time.Now(),
+	}
+
+	data, err := json.MarshalIndent(managed, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	managedPath, err := getManagedHooksPath()
 	if err != nil {
 		return err
 	}
@@ -599,6 +730,357 @@ func mergeClaudeConfig(serverMCPs map[string]MCPServer) error {
 	return nil
 }
 
+// getClaudeHooksDir returns the path to ~/.claude/hooks directory.
+func getClaudeHooksDir() (string, error) {
+	home, err := getHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude", "hooks"), nil
+}
+
+// getClaudeSettingsPath returns the path to ~/.claude/settings.json.
+func getClaudeSettingsPath() (string, error) {
+	home, err := getHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude", "settings.json"), nil
+}
+
+// sanitizeFilename removes special characters from filename.
+func sanitizeFilename(name string) string {
+	// Replace spaces and special chars with dashes
+	result := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, name)
+	return strings.ToLower(result)
+}
+
+// readClaudeSettings reads ~/.claude/settings.json.
+func readClaudeSettings() (map[string]interface{}, error) {
+	settingsPath, err := getClaudeSettingsPath()
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return map[string]interface{}{}, nil
+		}
+		return nil, err
+	}
+
+	var settings map[string]interface{}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return nil, fmt.Errorf("invalid JSON in settings.json: %w", err)
+	}
+
+	return settings, nil
+}
+
+// writeClaudeSettings writes ~/.claude/settings.json.
+func writeClaudeSettings(settings map[string]interface{}) error {
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	settingsPath, err := getClaudeSettingsPath()
+	if err != nil {
+		return err
+	}
+
+	// Ensure .claude directory exists
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0700); err != nil {
+		return err
+	}
+
+	return writeFileAtomic(settingsPath, data, 0600)
+}
+
+// installHooks installs hooks to ~/.claude/hooks/{event}/ and registers in settings.json.
+// Injects environment variables from user config into hook scripts.
+// Also tracks and removes deleted hooks.
+func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) error {
+	hooksDir, err := getClaudeHooksDir()
+	if err != nil {
+		return fmt.Errorf("failed to get hooks dir: %w", err)
+	}
+
+	// Load previously managed hooks
+	oldManagedHooks := loadManagedHooks()
+	newManagedHooks := make([]string, 0, len(hooks))
+
+	// Track installed hooks for settings.json registration
+	installedHooks := make(map[string][]string) // event -> []scriptPaths
+
+	installedCount := 0
+	for _, hook := range hooks {
+		// Create event directory: ~/.claude/hooks/{event}/
+		eventDir := filepath.Join(hooksDir, hook.Event)
+		if err := os.MkdirAll(eventDir, 0755); err != nil {
+			logError("failed to create hook dir %s: %v", eventDir, err)
+			continue
+		}
+
+		// Determine file extension based on script type
+		ext := ".sh"
+		shebang := "#!/bin/bash"
+		switch hook.ScriptType {
+		case "python":
+			ext = ".py"
+			shebang = "#!/usr/bin/env python3"
+		case "node":
+			ext = ".js"
+			shebang = "#!/usr/bin/env node"
+		}
+
+		// Build script with injected environment variables
+		var scriptBuilder strings.Builder
+		scriptBuilder.WriteString(shebang + "\n")
+		scriptBuilder.WriteString("# Auto-generated by Zeude - DO NOT EDIT\n")
+		scriptBuilder.WriteString("# Hook: " + hook.Name + "\n")
+		scriptBuilder.WriteString("# Event: " + hook.Event + "\n\n")
+
+		// Inject environment variables with proper escaping based on script type
+		scriptBuilder.WriteString("# Zeude environment variables\n")
+
+		switch hook.ScriptType {
+		case "python":
+			// Python: use os.environ with single-quoted strings
+			scriptBuilder.WriteString("import os\n")
+			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_API_URL'] = '%s'\n", escapePythonValue(dashboardURL)))
+			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_AGENT_KEY'] = '%s'\n", escapePythonValue(agentKey)))
+			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_USER_EMAIL'] = '%s'\n", escapePythonValue(userEmail)))
+			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_TEAM'] = '%s'\n", escapePythonValue(team)))
+
+			// Add any additional env vars from hook config
+			for key, value := range hook.Env {
+				// Skip empty values and already-set vars
+				if value == "" || strings.HasPrefix(key, "ZEUDE_") {
+					continue
+				}
+				// Validate environment variable key
+				if !isValidEnvKey(key) {
+					logDebug("skipping invalid env key: %s", key)
+					continue
+				}
+				scriptBuilder.WriteString(fmt.Sprintf("os.environ['%s'] = '%s'\n", key, escapePythonValue(value)))
+			}
+
+		case "node":
+			// JavaScript: use process.env with single-quoted strings
+			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_API_URL = '%s';\n", escapeJSValue(dashboardURL)))
+			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_AGENT_KEY = '%s';\n", escapeJSValue(agentKey)))
+			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_USER_EMAIL = '%s';\n", escapeJSValue(userEmail)))
+			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_TEAM = '%s';\n", escapeJSValue(team)))
+
+			// Add any additional env vars from hook config
+			for key, value := range hook.Env {
+				// Skip empty values and already-set vars
+				if value == "" || strings.HasPrefix(key, "ZEUDE_") {
+					continue
+				}
+				// Validate environment variable key
+				if !isValidEnvKey(key) {
+					logDebug("skipping invalid env key: %s", key)
+					continue
+				}
+				scriptBuilder.WriteString(fmt.Sprintf("process.env.%s = '%s';\n", key, escapeJSValue(value)))
+			}
+
+		default:
+			// Shell (bash): use export with double-quoted strings and proper escaping
+			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_API_URL=\"%s\"\n", escapeShellValue(dashboardURL)))
+			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_AGENT_KEY=\"%s\"\n", escapeShellValue(agentKey)))
+			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_USER_EMAIL=\"%s\"\n", escapeShellValue(userEmail)))
+			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_TEAM=\"%s\"\n", escapeShellValue(team)))
+
+			// Add any additional env vars from hook config
+			for key, value := range hook.Env {
+				// Skip empty values and already-set vars
+				if value == "" || strings.HasPrefix(key, "ZEUDE_") {
+					continue
+				}
+				// Validate environment variable key
+				if !isValidEnvKey(key) {
+					logDebug("skipping invalid env key: %s", key)
+					continue
+				}
+				scriptBuilder.WriteString(fmt.Sprintf("export %s=\"%s\"\n", key, escapeShellValue(value)))
+			}
+		}
+		scriptBuilder.WriteString("\n")
+
+		// Append the original script (without its shebang if present)
+		script := hook.Script
+		if strings.HasPrefix(script, "#!") {
+			// Remove original shebang line
+			if idx := strings.Index(script, "\n"); idx != -1 {
+				script = script[idx+1:]
+			}
+		}
+		scriptBuilder.WriteString(script)
+
+		// Write hook file
+		filename := sanitizeFilename(hook.Name) + ext
+		hookPath := filepath.Join(eventDir, filename)
+
+		if err := writeFileAtomic(hookPath, []byte(scriptBuilder.String()), 0755); err != nil {
+			logError("failed to write hook %s: %v", hookPath, err)
+			continue
+		}
+
+		// Track for settings.json
+		installedHooks[hook.Event] = append(installedHooks[hook.Event], hookPath)
+
+		// Track for managed hooks
+		newManagedHooks = append(newManagedHooks, hookPath)
+
+		installedCount++
+		logDebug("installed hook: %s -> %s", hook.Name, hookPath)
+	}
+
+	// Remove hooks that were previously managed but no longer exist
+	deletedHooks := make([]string, 0)
+	for _, oldHook := range oldManagedHooks {
+		if !contains(newManagedHooks, oldHook) {
+			// Delete the hook file
+			if err := os.Remove(oldHook); err != nil {
+				if !os.IsNotExist(err) {
+					logError("failed to remove deleted hook %s: %v", oldHook, err)
+				}
+			} else {
+				logDebug("removed deleted hook: %s", oldHook)
+			}
+			deletedHooks = append(deletedHooks, oldHook)
+		}
+	}
+
+	if len(deletedHooks) > 0 {
+		logDebug("removed %d deleted hooks", len(deletedHooks))
+	}
+
+	// Register hooks in ~/.claude/settings.json (also removes deleted hooks)
+	if err := registerHooksInSettings(installedHooks, deletedHooks); err != nil {
+		logError("failed to register hooks in settings: %v", err)
+		// Non-fatal: scripts are still installed
+	}
+
+	// Save managed hooks AFTER successful installation
+	if err := saveManagedHooks(newManagedHooks); err != nil {
+		logError("failed to save managed hooks: %v", err)
+		// Non-fatal: hooks are already installed
+	}
+
+	logDebug("installed %d/%d hooks", installedCount, len(hooks))
+	return nil
+}
+
+// registerHooksInSettings adds Zeude hooks to ~/.claude/settings.json and removes deleted hooks.
+func registerHooksInSettings(installedHooks map[string][]string, deletedHooks []string) error {
+	settings, err := readClaudeSettings()
+	if err != nil {
+		return fmt.Errorf("failed to read settings: %w", err)
+	}
+
+	// Get or create hooks section
+	hooksSection, ok := settings["hooks"].(map[string]interface{})
+	if !ok {
+		hooksSection = make(map[string]interface{})
+	}
+
+	// Build set of deleted hook paths for quick lookup
+	deletedSet := make(map[string]bool, len(deletedHooks))
+	for _, path := range deletedHooks {
+		deletedSet[path] = true
+	}
+
+	// Build set of all new hook paths
+	newHookPaths := make(map[string]bool)
+	for _, paths := range installedHooks {
+		for _, path := range paths {
+			newHookPaths[path] = true
+		}
+	}
+
+	// Process all event types in settings to remove deleted hooks
+	for event := range hooksSection {
+		existing, ok := hooksSection[event].([]interface{})
+		if !ok {
+			continue
+		}
+
+		var eventHooks []interface{}
+		for _, h := range existing {
+			hookMap, ok := h.(map[string]interface{})
+			if !ok {
+				eventHooks = append(eventHooks, h)
+				continue
+			}
+			// Check if this is a Zeude hook by looking at the command
+			innerHooks, ok := hookMap["hooks"].([]interface{})
+			if !ok || len(innerHooks) == 0 {
+				eventHooks = append(eventHooks, h)
+				continue
+			}
+			firstHook, ok := innerHooks[0].(map[string]interface{})
+			if !ok {
+				eventHooks = append(eventHooks, h)
+				continue
+			}
+			cmd, _ := firstHook["command"].(string)
+			// Skip if it's a Zeude hook (contains .claude/hooks/)
+			if strings.Contains(cmd, ".claude/hooks/") {
+				// Skip deleted hooks or hooks that will be re-added
+				if deletedSet[cmd] || newHookPaths[cmd] {
+					continue
+				}
+			}
+			eventHooks = append(eventHooks, h)
+		}
+		hooksSection[event] = eventHooks
+	}
+
+	// For each event type, add new Zeude hooks
+	for event, scriptPaths := range installedHooks {
+		// Get existing hooks for this event (non-Zeude hooks already filtered above)
+		var eventHooks []interface{}
+		if existing, ok := hooksSection[event].([]interface{}); ok {
+			eventHooks = existing
+		}
+
+		// Add Zeude hooks
+		for _, scriptPath := range scriptPaths {
+			zeudeHook := map[string]interface{}{
+				"hooks": []interface{}{
+					map[string]interface{}{
+						"type":    "command",
+						"command": scriptPath,
+					},
+				},
+			}
+			eventHooks = append(eventHooks, zeudeHook)
+		}
+
+		hooksSection[event] = eventHooks
+	}
+
+	settings["hooks"] = hooksSection
+
+	if err := writeClaudeSettings(settings); err != nil {
+		return fmt.Errorf("failed to write settings: %w", err)
+	}
+
+	logDebug("registered hooks in settings.json")
+	return nil
+}
+
 // Sync fetches and merges MCP configuration.
 // [FIX #1] Always call merge even with empty server list.
 // [FIX #8] Use errors.As for error type checking.
@@ -645,7 +1127,18 @@ func Sync() {
 		return
 	}
 
-	logDebug("sync complete: %d servers", len(config.MCPServers))
+	// Install hooks to ~/.claude/hooks/{event}/
+	// Always call installHooks even with empty hook list to clean up deleted hooks
+	if config.Hooks == nil {
+		config.Hooks = []Hook{}
+	}
+	dashboardURL := getDashboardURL()
+	if err := installHooks(config.Hooks, agentKey, dashboardURL, config.UserEmail, config.Team); err != nil {
+		logError("hook install failed: %v", err)
+		// Non-fatal: continue with sync
+	}
+
+	logDebug("sync complete: %d servers, %d hooks", len(config.MCPServers), len(config.Hooks))
 
 	// Check and report installation status
 	// [FIX #14] Use WaitGroup to ensure this completes before process exits

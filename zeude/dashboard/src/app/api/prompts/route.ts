@@ -1,0 +1,88 @@
+import { getClickHouseClient } from '@/lib/clickhouse'
+import { createServerClient } from '@/lib/supabase'
+import { rateLimit } from '@/lib/rate-limit'
+
+// Agent key format: zd_ followed by 64 hex characters
+const AGENT_KEY_PATTERN = /^zd_[a-f0-9]{64}$/
+
+interface PromptPayload {
+  sessionId: string
+  prompt: string
+  cwd?: string
+  timestamp?: string
+}
+
+// POST: Receive prompt from CLI hook
+export async function POST(req: Request) {
+  try {
+    // Extract agent key from Authorization header
+    const authHeader = req.headers.get('Authorization')
+    const agentKey = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null
+
+    if (!agentKey || !AGENT_KEY_PATTERN.test(agentKey)) {
+      return Response.json({ error: 'Invalid agent key' }, { status: 401 })
+    }
+
+    // Rate limiting: 60 prompts per minute per agent key
+    const rateLimitResult = rateLimit(`prompt:${agentKey}`, { limit: 60, windowMs: 60 * 1000 })
+
+    if (!rateLimitResult.success) {
+      return Response.json(
+        { error: 'Too many requests' },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(Math.ceil((rateLimitResult.resetAt - Date.now()) / 1000)),
+          },
+        }
+      )
+    }
+
+    // Get ClickHouse client
+    const clickhouse = getClickHouseClient()
+    if (!clickhouse) {
+      // ClickHouse not configured, silently succeed
+      return Response.json({ success: true, stored: false })
+    }
+
+    // Validate user
+    const supabase = createServerClient()
+    const { data: user, error: userError } = await supabase
+      .from('zeude_users')
+      .select('id, email, team, status')
+      .eq('agent_key', agentKey)
+      .single()
+
+    if (userError || !user || user.status !== 'active') {
+      return Response.json({ error: 'Invalid or inactive user' }, { status: 401 })
+    }
+
+    // Parse body
+    const body: PromptPayload = await req.json()
+
+    if (!body.prompt || typeof body.prompt !== 'string') {
+      return Response.json({ error: 'Prompt is required' }, { status: 400 })
+    }
+
+    // Insert into ClickHouse
+    await clickhouse.insert({
+      table: 'ai_prompts',
+      values: [{
+        session_id: body.sessionId || '',
+        user_email: user.email,
+        team: user.team || 'default',
+        timestamp: body.timestamp || new Date().toISOString(),
+        prompt_text: body.prompt,
+        prompt_length: body.prompt.length,
+        project_path: body.cwd || '',
+        working_directory: body.cwd || '',
+      }],
+      format: 'JSONEachRow',
+    })
+
+    return Response.json({ success: true, stored: true })
+  } catch (err) {
+    console.error('Prompt ingestion error:', err)
+    return Response.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
