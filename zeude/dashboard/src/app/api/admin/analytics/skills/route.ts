@@ -30,7 +30,8 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url)
     const days = parseInt(searchParams.get('days') || '30')
-    const team = user.team || 'default'
+    // Admin sees all teams
+    const team = 'all'
 
     // Fetch all skill analytics in parallel
     const [promptTypeStats, topSkills, usageTrend, adoptionRate] = await Promise.all([

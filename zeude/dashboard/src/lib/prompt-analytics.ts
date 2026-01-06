@@ -393,7 +393,7 @@ export const getUserTopSkills = unstable_cache(
   { revalidate: 60 }
 )
 
-// Get team prompt type distribution
+// Get team prompt type distribution (team='all' for all teams)
 async function _getTeamPromptTypeStats(
   team: string,
   days: number = 30
@@ -401,13 +401,14 @@ async function _getTeamPromptTypeStats(
   const clickhouse = getClickHouseClient()
   if (!clickhouse) return []
 
+  const teamFilter = team === 'all' ? '1=1' : `team = {team:String}`
   const result = await clickhouse.query({
     query: `
       SELECT
         prompt_type,
         count() as count
       FROM ai_prompts
-      WHERE team = {team:String}
+      WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
       GROUP BY prompt_type
       ORDER BY count DESC
@@ -432,7 +433,7 @@ export const getTeamPromptTypeStats = unstable_cache(
   { revalidate: 60 }
 )
 
-// Get team top skills/commands
+// Get team top skills/commands (team='all' for all teams)
 async function _getTeamTopSkills(
   team: string,
   days: number = 30,
@@ -441,6 +442,7 @@ async function _getTeamTopSkills(
   const clickhouse = getClickHouseClient()
   if (!clickhouse) return []
 
+  const teamFilter = team === 'all' ? '1=1' : `team = {team:String}`
   const result = await clickhouse.query({
     query: `
       SELECT
@@ -448,7 +450,7 @@ async function _getTeamTopSkills(
         count() as count,
         max(timestamp) as last_used
       FROM ai_prompts
-      WHERE team = {team:String}
+      WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
         AND prompt_type IN ('skill', 'command', 'agent')
         AND invoked_name != ''
@@ -474,7 +476,7 @@ export const getTeamTopSkills = unstable_cache(
   { revalidate: 60 }
 )
 
-// Get skill usage trend over time (for charts)
+// Get skill usage trend over time (team='all' for all teams)
 async function _getSkillUsageTrend(
   team: string,
   days: number = 14
@@ -482,6 +484,7 @@ async function _getSkillUsageTrend(
   const clickhouse = getClickHouseClient()
   if (!clickhouse) return []
 
+  const teamFilter = team === 'all' ? '1=1' : `team = {team:String}`
   const result = await clickhouse.query({
     query: `
       SELECT
@@ -491,7 +494,7 @@ async function _getSkillUsageTrend(
         countIf(prompt_type = 'command') as command,
         countIf(prompt_type = 'agent') as agent
       FROM ai_prompts
-      WHERE team = {team:String}
+      WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
       GROUP BY date
       ORDER BY date ASC
@@ -516,7 +519,7 @@ export const getSkillUsageTrend = unstable_cache(
   { revalidate: 60 }
 )
 
-// Get skill adoption rate (percentage of users using skills)
+// Get skill adoption rate (team='all' for all teams)
 async function _getSkillAdoptionRate(
   team: string,
   days: number = 30
@@ -524,13 +527,14 @@ async function _getSkillAdoptionRate(
   const clickhouse = getClickHouseClient()
   if (!clickhouse) return { total_users: 0, skill_users: 0, adoption_rate: 0 }
 
+  const teamFilter = team === 'all' ? '1=1' : `team = {team:String}`
   const result = await clickhouse.query({
     query: `
       SELECT
         count(DISTINCT user_id) as total_users,
         count(DISTINCT CASE WHEN prompt_type IN ('skill', 'command', 'agent') THEN user_id END) as skill_users
       FROM ai_prompts
-      WHERE team = {team:String}
+      WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
     `,
     query_params: { team, days },
