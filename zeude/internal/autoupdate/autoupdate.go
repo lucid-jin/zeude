@@ -53,15 +53,18 @@ func Check() {
 		return
 	}
 
-	log.Printf("[zeude-update] new version available: %s (current: %s)", remoteVersion, Version)
+	// Notify user about available update
+	fmt.Fprintf(os.Stderr, "\n\033[1;34m[zeude]\033[0m New version available: %s (current: %s)\n", remoteVersion, Version)
+	fmt.Fprintf(os.Stderr, "\033[1;34m[zeude]\033[0m Updating...")
 
 	// Perform update
 	if err := performUpdate(); err != nil {
-		log.Printf("[zeude-update] update failed: %v", err)
+		fmt.Fprintf(os.Stderr, " \033[1;31mfailed\033[0m: %v\n", err)
 		return
 	}
 
-	log.Printf("[zeude-update] successfully updated to %s", remoteVersion)
+	fmt.Fprintf(os.Stderr, " \033[1;32mdone!\033[0m\n")
+	fmt.Fprintf(os.Stderr, "\033[1;34m[zeude]\033[0m Updated to %s. Changes take effect on next run.\n\n", remoteVersion)
 }
 
 // shouldSkip returns true if we checked recently (within checkInterval)
