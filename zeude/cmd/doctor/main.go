@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	checkMark = "✓"
-	crossMark = "✗"
-	warnMark  = "!"
+	checkMark = "OK"
+	crossMark = "FAIL"
+	warnMark  = "WARN"
 )
 
 type checkResult struct {
@@ -51,13 +51,13 @@ func main() {
 		var mark string
 		switch r.status {
 		case "pass":
-			mark = fmt.Sprintf("\033[32m%s\033[0m", checkMark)
+			mark = fmt.Sprintf("\033[32m[%s]\033[0m", checkMark)
 			passCount++
 		case "fail":
-			mark = fmt.Sprintf("\033[31m%s\033[0m", crossMark)
+			mark = fmt.Sprintf("\033[31m[%s]\033[0m", crossMark)
 			failCount++
 		case "warn":
-			mark = fmt.Sprintf("\033[33m%s\033[0m", warnMark)
+			mark = fmt.Sprintf("\033[33m[%s]\033[0m", warnMark)
 			warnCount++
 		}
 		fmt.Printf("%s %s: %s\n", mark, r.name, r.message)
