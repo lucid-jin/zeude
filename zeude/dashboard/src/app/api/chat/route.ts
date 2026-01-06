@@ -65,8 +65,8 @@ export async function POST(req: Request) {
     const improvePattern = /(?:개선|improve|better|더\s*잘|향상).*(?:프롬프트|prompt|방법)|(?:프롬프트|prompt).*(?:개선|improve)/i
 
     // Detect intent and fetch relevant data
-    // Use user.id as primary identifier (works for Bedrock users who don't have email)
-    const userIdentifier = { userId: session.user.id }
+    // Use both user.id and email for lookup (covers old data without user_id)
+    const userIdentifier = { userId: session.user.id, userEmail: session.user.email }
 
     if (personalAnalysisPattern.test(userMessage)) {
       // User wants personal prompt analysis

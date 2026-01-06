@@ -34,7 +34,15 @@ interface UserIdentifier {
 }
 
 // Build WHERE clause for user identification
+// Supports both userId and userEmail (OR condition for backwards compatibility)
 function buildUserWhereClause(identifier: UserIdentifier): { clause: string; params: Record<string, string> } {
+  // If both provided, use OR to match either (for backwards compatibility with old data)
+  if (identifier.userId && identifier.userEmail) {
+    return {
+      clause: '(user_id = {userId:String} OR user_email = {userEmail:String})',
+      params: { userId: identifier.userId, userEmail: identifier.userEmail }
+    }
+  }
   if (identifier.userId) {
     return {
       clause: 'user_id = {userId:String}',
