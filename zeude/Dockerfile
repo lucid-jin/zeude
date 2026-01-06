@@ -27,8 +27,9 @@ RUN VERSION=$(cat /tmp/version) && \
     GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /releases/zeude-linux-arm64 ./cmd/doctor && \
     echo "$VERSION" > /releases/version.txt
 
-# Copy install script
+# Copy install and uninstall scripts
 COPY scripts/install.sh /releases/install.sh
+COPY scripts/uninstall.sh /releases/uninstall.sh
 
 # Node build stage
 FROM node:20-alpine AS builder
