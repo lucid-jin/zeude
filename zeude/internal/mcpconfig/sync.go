@@ -1089,11 +1089,14 @@ func registerHooksInSettings(installedHooks map[string][]string, deletedHooks []
 }
 
 // SyncResult contains user information from the sync process.
-// Used to inject user attributes into OTEL telemetry.
+// Used to inject user attributes into OTEL telemetry and display status.
 type SyncResult struct {
-	UserEmail string
-	Team      string
-	Success   bool
+	UserEmail   string
+	Team        string
+	Success     bool
+	ServerCount int
+	HookCount   int
+	FromCache   bool
 }
 
 // Sync fetches and merges MCP configuration.
@@ -1108,6 +1111,7 @@ func Sync() SyncResult {
 		return SyncResult{}
 	}
 
+	fromCache := false
 	config, err := fetchConfig(agentKey)
 	if err != nil {
 		// [FIX #8] Use errors.As() for wrapped errors
@@ -1126,17 +1130,21 @@ func Sync() SyncResult {
 			return SyncResult{}
 		}
 		logDebug("using cached config")
+		fromCache = true
 	} else {
 		if err := saveCachedConfig(config); err != nil {
 			logError("failed to save cache: %v", err)
 		}
 	}
 
-	// Build result with user info for OTEL injection
+	// Build result with user info for OTEL injection and status display
 	result := SyncResult{
-		UserEmail: config.UserEmail,
-		Team:      config.Team,
-		Success:   true,
+		UserEmail:   config.UserEmail,
+		Team:        config.Team,
+		Success:     true,
+		ServerCount: len(config.MCPServers),
+		HookCount:   len(config.Hooks),
+		FromCache:   fromCache,
 	}
 
 	// [FIX #1] ALWAYS call merge, even with empty server list

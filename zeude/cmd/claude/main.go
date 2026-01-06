@@ -13,9 +13,22 @@ import (
 	"github.com/zeude/zeude/internal/config"
 	"github.com/zeude/zeude/internal/mcpconfig"
 	"github.com/zeude/zeude/internal/resolver"
+	"golang.org/x/term"
+)
+
+// ANSI color codes
+const (
+	colorReset  = "\033[0m"
+	colorBlue   = "\033[1;34m"
+	colorGreen  = "\033[1;32m"
+	colorYellow = "\033[1;33m"
+	colorGray   = "\033[0;90m"
 )
 
 func main() {
+	// Check if running interactively (show banner only in interactive mode)
+	interactive := isInteractive()
+
 	// 1. Check for updates (fail-open, runs in background concept but blocking for simplicity)
 	autoupdate.Check()
 
@@ -30,10 +43,15 @@ func main() {
 	// Returns user info for OTEL injection (helps Bedrock users who don't have email in telemetry)
 	syncResult := mcpconfig.Sync()
 
-	// 4. Inject telemetry environment variables (only if not already set)
+	// 4. Show startup banner (only in interactive mode)
+	if interactive {
+		showStartupBanner(syncResult)
+	}
+
+	// 5. Inject telemetry environment variables (only if not already set)
 	injectTelemetryEnv(syncResult)
 
-	// 5. Exec real claude (replaces this process - no PTY needed!)
+	// 6. Exec real claude (replaces this process - no PTY needed!)
 	// This is fail-open: if syscall.Exec fails, we exit with error
 	err = syscall.Exec(realClaude, os.Args, os.Environ())
 	if err != nil {
@@ -41,6 +59,67 @@ func main() {
 		fmt.Fprintf(os.Stderr, "zeude: failed to exec claude: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// isInteractive checks if we're running in an interactive terminal
+// Returns false if stdin is not a terminal or if -p/--print flag is used
+func isInteractive() bool {
+	// Check if stdin is a terminal
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return false
+	}
+
+	// Check for -p or --print flags (non-interactive mode)
+	for _, arg := range os.Args[1:] {
+		if arg == "-p" || arg == "--print" || arg == "-h" || arg == "--help" || arg == "--version" {
+			return false
+		}
+	}
+
+	return true
+}
+
+// showStartupBanner displays a welcome message with sync status
+func showStartupBanner(syncResult mcpconfig.SyncResult) {
+	// Extract username from email (part before @)
+	userName := "there"
+	if syncResult.UserEmail != "" {
+		parts := strings.Split(syncResult.UserEmail, "@")
+		if len(parts) > 0 && parts[0] != "" {
+			userName = parts[0]
+		}
+	}
+
+	// Build status indicators
+	var statusParts []string
+
+	// Version
+	version := autoupdate.GetVersion()
+	if version != "dev" {
+		statusParts = append(statusParts, fmt.Sprintf("v%s", version))
+	}
+
+	// Sync status
+	if syncResult.Success {
+		if syncResult.FromCache {
+			statusParts = append(statusParts, fmt.Sprintf("%s(cached)%s", colorYellow, colorGray))
+		}
+		if syncResult.HookCount > 0 {
+			statusParts = append(statusParts, fmt.Sprintf("%d hooks", syncResult.HookCount))
+		}
+		if syncResult.ServerCount > 0 {
+			statusParts = append(statusParts, fmt.Sprintf("%d servers", syncResult.ServerCount))
+		}
+	}
+
+	// Print banner
+	fmt.Fprintf(os.Stderr, "%s[zeude]%s Hi %s%s%s!", colorBlue, colorReset, colorGreen, userName, colorReset)
+
+	if len(statusParts) > 0 {
+		fmt.Fprintf(os.Stderr, " %s%s%s", colorGray, strings.Join(statusParts, " · "), colorReset)
+	}
+
+	fmt.Fprintf(os.Stderr, "\n")
 }
 
 // injectTelemetryEnv sets OTel environment variables for Claude's native telemetry.
