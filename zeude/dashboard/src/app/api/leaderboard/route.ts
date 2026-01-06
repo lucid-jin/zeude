@@ -140,32 +140,25 @@ export async function GET(req: Request) {
       const skillUsersData = skillUsersDataRaw as { user_id: string; user_email: string; skill_count: string; top_skill: string }[]
       const skillAdoptionData = skillAdoptionDataRaw as { total_users: string; skill_users: string }[]
 
-      // Collect user_ids that need email lookup (those without email in MV)
-      const userIdsNeedingLookup = new Set<string>()
+      // Collect all user_ids for name/email lookup
+      const allUserIds = new Set<string>()
       for (const row of tokenData) {
-        if (!row.user_email && row.user_id) {
-          userIdsNeedingLookup.add(row.user_id)
-        }
+        if (row.user_id) allUserIds.add(row.user_id)
       }
       for (const row of efficiencyData) {
-        if (!row.user_email && row.user_id) {
-          userIdsNeedingLookup.add(row.user_id)
-        }
+        if (row.user_id) allUserIds.add(row.user_id)
       }
       for (const row of skillUsersData) {
-        if (!row.user_email && row.user_id) {
-          userIdsNeedingLookup.add(row.user_id)
-        }
+        if (row.user_id) allUserIds.add(row.user_id)
       }
 
-      // Lookup emails from claude_code_logs for users without email in MV
-      // Also lookup zeude.user.id and zeude.user.email from ResourceAttributes
-      const userIdToEmail = new Map<string, string>()
+      // Lookup zeude.user.id from ClickHouse to map to Supabase UUID
       const userIdToZeudeId = new Map<string, string>()  // ClickHouse user_id -> Supabase UUID
+      const userIdToEmail = new Map<string, string>()
 
-      if (userIdsNeedingLookup.size > 0) {
-        const userIdList = Array.from(userIdsNeedingLookup).map(id => `'${id}'`).join(',')
-        const emailLookupResult = await clickhouse.query({
+      if (allUserIds.size > 0) {
+        const userIdList = Array.from(allUserIds).map(id => `'${id}'`).join(',')
+        const lookupResult = await clickhouse.query({
           query: `
             SELECT DISTINCT
               LogAttributes['user.id'] as user_id,
@@ -177,9 +170,8 @@ export async function GET(req: Request) {
           `,
           format: 'JSONEachRow',
         })
-        const emailData = await emailLookupResult.json() as { user_id: string; user_email: string; zeude_user_id: string; zeude_user_email: string }[]
-        for (const row of emailData) {
-          // Priority: user.email > zeude.user.email
+        const lookupData = await lookupResult.json() as { user_id: string; user_email: string; zeude_user_id: string; zeude_user_email: string }[]
+        for (const row of lookupData) {
           if (row.user_email && !userIdToEmail.has(row.user_id)) {
             userIdToEmail.set(row.user_id, row.user_email)
           } else if (row.zeude_user_email && !userIdToEmail.has(row.user_id)) {
@@ -189,39 +181,84 @@ export async function GET(req: Request) {
             userIdToZeudeId.set(row.user_id, row.zeude_user_id)
           }
         }
+      }
 
-        // For users still without email, lookup from Supabase using zeude.user.id
-        const zeudeIdsNeedingLookup = new Set<string>()
-        for (const userId of userIdsNeedingLookup) {
-          if (!userIdToEmail.has(userId) && userIdToZeudeId.has(userId)) {
-            zeudeIdsNeedingLookup.add(userIdToZeudeId.get(userId)!)
-          }
+      // Lookup names from Supabase for all users
+      const userIdToName = new Map<string, string>()
+      const allZeudeIds = new Set<string>(userIdToZeudeId.values())
+
+      // Also add emails as potential lookup keys (for users where email = zeude user id pattern)
+      const allEmails = new Set<string>()
+      for (const row of tokenData) {
+        if (row.user_email) allEmails.add(row.user_email)
+      }
+      for (const row of efficiencyData) {
+        if (row.user_email) allEmails.add(row.user_email)
+      }
+      for (const row of skillUsersData) {
+        if (row.user_email) allEmails.add(row.user_email)
+      }
+      for (const email of userIdToEmail.values()) {
+        allEmails.add(email)
+      }
+
+      if (allZeudeIds.size > 0 || allEmails.size > 0) {
+        const supabase = createServerClient()
+
+        // Build query conditions
+        const conditions: string[] = []
+        if (allZeudeIds.size > 0) {
+          conditions.push(`id.in.(${Array.from(allZeudeIds).join(',')})`)
+        }
+        if (allEmails.size > 0) {
+          conditions.push(`email.in.(${Array.from(allEmails).join(',')})`)
         }
 
-        if (zeudeIdsNeedingLookup.size > 0) {
-          const supabase = createServerClient()
-          const { data: users } = await supabase
-            .from('zeude_users')
-            .select('id, email')
-            .in('id', Array.from(zeudeIdsNeedingLookup))
+        // Query by both id and email to cover all cases
+        const { data: users } = await supabase
+          .from('zeude_users')
+          .select('id, name, email')
+          .or(conditions.join(','))
 
-          if (users) {
-            const zeudeIdToEmail = new Map<string, string>()
-            for (const user of users) {
-              zeudeIdToEmail.set(user.id, user.email)
+        if (users) {
+          const zeudeIdToName = new Map<string, string>()
+          const emailToName = new Map<string, string>()
+          for (const user of users) {
+            if (user.name) {
+              zeudeIdToName.set(user.id, user.name)
+              if (user.email) emailToName.set(user.email, user.name)
             }
-            // Map back to ClickHouse user_id
-            for (const [userId, zeudeId] of userIdToZeudeId) {
-              if (!userIdToEmail.has(userId) && zeudeIdToEmail.has(zeudeId)) {
-                userIdToEmail.set(userId, zeudeIdToEmail.get(zeudeId)!)
-              }
+          }
+          // Map zeude_id -> name back to ClickHouse user_id
+          for (const [userId, zeudeId] of userIdToZeudeId) {
+            if (zeudeIdToName.has(zeudeId)) {
+              userIdToName.set(userId, zeudeIdToName.get(zeudeId)!)
+            }
+          }
+          // Also map by email for users in tokenData/efficiencyData/skillUsersData
+          for (const row of tokenData) {
+            if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
+              userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
+            }
+          }
+          for (const row of efficiencyData) {
+            if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
+              userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
+            }
+          }
+          for (const row of skillUsersData) {
+            if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
+              userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
             }
           }
         }
       }
 
-      // Helper to get display name: prefer ClickHouse email, fallback to Supabase email, then user_id
+      // Helper to get display name: prefer name, then email, then user_id
       const getDisplayName = (userId: string, chEmail: string): string => {
+        // First try name from Supabase
+        if (userIdToName.has(userId)) return userIdToName.get(userId)!
+        // Then try email
         if (chEmail) return chEmail
         return userIdToEmail.get(userId) || userId || 'Unknown'
       }
