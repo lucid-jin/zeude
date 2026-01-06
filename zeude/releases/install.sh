@@ -205,12 +205,29 @@ Execute these steps now using bash commands. If any step fails, explain the erro
 SKILL_EOF
 printf "${GREEN}OK${NC}\n"
 
-# 9. Configure agent key if provided
+# 9. Configure agent key
+if [ -z "$ZEUDE_AGENT_KEY" ]; then
+    echo ""
+    printf "${YELLOW}Agent key required for telemetry collection.${NC}\n"
+    printf "Get your key from: ${BLUE}${DEFAULT_DASHBOARD}${NC}\n"
+    echo ""
+    printf "Enter your agent key (zd_xxx): "
+    read -r ZEUDE_AGENT_KEY < /dev/tty
+fi
+
 if [ -n "$ZEUDE_AGENT_KEY" ]; then
     echo -n "Configuring agent key... "
-    echo "agent_key=$ZEUDE_AGENT_KEY" > "$CONFIG_DIR/credentials"
-    chmod 600 "$CONFIG_DIR/credentials"
-    printf "${GREEN}OK${NC}\n"
+    if [[ "$ZEUDE_AGENT_KEY" =~ ^zd_ ]]; then
+        echo "agent_key=$ZEUDE_AGENT_KEY" > "$CONFIG_DIR/credentials"
+        chmod 600 "$CONFIG_DIR/credentials"
+        printf "${GREEN}OK${NC}\n"
+    else
+        printf "${RED}Invalid key format (should start with zd_)${NC}\n"
+        echo "You can add it later by running: echo 'agent_key=YOUR_KEY' > ~/.zeude/credentials"
+    fi
+else
+    printf "${YELLOW}Skipped${NC} - No agent key provided\n"
+    echo "You can add it later by running: echo 'agent_key=YOUR_KEY' > ~/.zeude/credentials"
 fi
 
 # 10. Summary

@@ -74,17 +74,13 @@ if [ -f "$SETTINGS_FILE" ]; then
         TMP_SETTINGS=$(mktemp)
         if jq '
           if .hooks then
-            .hooks |= with_entries(
-              .value |= map(
-                select(
-                  .hooks | not or
-                  (.hooks | all(
-                    .command | (contains(".claude/hooks/") | not)
-                  ))
-                )
-              )
-            ) |
-            with_entries(select(.value | length > 0))
+            .hooks = (
+              .hooks | to_entries | map(
+                .value = [.value[] | select(
+                  (.hooks // []) | all(.command | contains(".claude/hooks/") | not)
+                )]
+              ) | map(select(.value | length > 0)) | from_entries
+            )
           else .
           end
         ' "$SETTINGS_FILE" > "$TMP_SETTINGS" 2>/dev/null; then
