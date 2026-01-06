@@ -159,7 +159,7 @@ export async function GET(req: Request) {
       }
 
       // Lookup emails from claude_code_logs for users without email in MV
-      // Also lookup zeude.user.id (Supabase UUID) from ResourceAttributes
+      // Also lookup zeude.user.id and zeude.user.email from ResourceAttributes
       const userIdToEmail = new Map<string, string>()
       const userIdToZeudeId = new Map<string, string>()  // ClickHouse user_id -> Supabase UUID
 
@@ -170,16 +170,20 @@ export async function GET(req: Request) {
             SELECT DISTINCT
               LogAttributes['user.id'] as user_id,
               LogAttributes['user.email'] as user_email,
-              ResourceAttributes['zeude.user.id'] as zeude_user_id
+              ResourceAttributes['zeude.user.id'] as zeude_user_id,
+              ResourceAttributes['zeude.user.email'] as zeude_user_email
             FROM claude_code_logs
             WHERE LogAttributes['user.id'] IN (${userIdList})
           `,
           format: 'JSONEachRow',
         })
-        const emailData = await emailLookupResult.json() as { user_id: string; user_email: string; zeude_user_id: string }[]
+        const emailData = await emailLookupResult.json() as { user_id: string; user_email: string; zeude_user_id: string; zeude_user_email: string }[]
         for (const row of emailData) {
+          // Priority: user.email > zeude.user.email
           if (row.user_email && !userIdToEmail.has(row.user_id)) {
             userIdToEmail.set(row.user_id, row.user_email)
+          } else if (row.zeude_user_email && !userIdToEmail.has(row.user_id)) {
+            userIdToEmail.set(row.user_id, row.zeude_user_email)
           }
           if (row.zeude_user_id && !userIdToZeudeId.has(row.user_id)) {
             userIdToZeudeId.set(row.user_id, row.zeude_user_id)
