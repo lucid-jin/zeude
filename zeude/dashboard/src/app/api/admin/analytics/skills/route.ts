@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     const { data: user } = await supabase
       .from('zeude_users')
       .select('role, team')
-      .eq('email', session.email)
+      .eq('id', session.user_id)
       .single()
 
     if (!user || user.role !== 'admin') {
