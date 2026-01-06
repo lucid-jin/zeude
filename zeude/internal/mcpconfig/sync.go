@@ -131,6 +131,7 @@ type ConfigResponse struct {
 	ConfigVersion string               `json:"configVersion"`
 	ServerCount   int                  `json:"serverCount"`
 	HookCount     int                  `json:"hookCount"`
+	UserID        string               `json:"userId,omitempty"`    // Supabase UUID
 	UserEmail     string               `json:"userEmail,omitempty"`
 	Team          string               `json:"team,omitempty"`
 }
@@ -1091,6 +1092,7 @@ func registerHooksInSettings(installedHooks map[string][]string, deletedHooks []
 // SyncResult contains user information from the sync process.
 // Used to inject user attributes into OTEL telemetry and display status.
 type SyncResult struct {
+	UserID      string // Supabase UUID - used to match ClickHouse data with Supabase
 	UserEmail   string
 	Team        string
 	Success     bool
@@ -1139,6 +1141,7 @@ func Sync() SyncResult {
 
 	// Build result with user info for OTEL injection and status display
 	result := SyncResult{
+		UserID:      config.UserID,
 		UserEmail:   config.UserEmail,
 		Team:        config.Team,
 		Success:     true,

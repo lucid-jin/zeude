@@ -9,9 +9,22 @@ interface LeaderboardUser {
   formattedValue: string
 }
 
+interface SkillLeaderboardUser {
+  rank: number
+  userName: string
+  skillCount: number
+  topSkill: string
+}
+
 interface LeaderboardResponse {
   topTokenUsers: LeaderboardUser[]
   topEfficiencyUsers: LeaderboardUser[]
+  topSkillUsers: SkillLeaderboardUser[]
+  skillAdoption: {
+    totalUsers: number
+    skillUsers: number
+    adoptionRate: number
+  }
   period: string
   updatedAt: string
 }
@@ -39,9 +52,9 @@ export async function GET(req: Request) {
     }
 
     try {
-      // Run both queries in parallel - using MV for better performance
+      // Run all queries in parallel - using MV for better performance
       // Group by user_id for consistent identification (works for both email and Bedrock users)
-      const [tokenResult, efficiencyResult] = await Promise.all([
+      const [tokenResult, efficiencyResult, skillUsersResult, skillAdoptionResult] = await Promise.all([
         // Top 10 by total tokens used
         clickhouse.query({
           query: `
@@ -80,17 +93,54 @@ export async function GET(req: Request) {
           `,
           format: 'JSONEachRow',
         }),
+
+        // Top 10 by skill usage (most skill invocations)
+        clickhouse.query({
+          query: `
+            SELECT
+              user_id,
+              any(user_email) as user_email,
+              count() as skill_count,
+              topK(1)(invoked_name)[1] as top_skill
+            FROM ai_prompts
+            WHERE timestamp >= now() - INTERVAL ${days} DAY
+              AND user_id != ''
+              AND prompt_type IN ('skill', 'command')
+              AND invoked_name != ''
+            GROUP BY user_id
+            ORDER BY skill_count DESC
+            LIMIT 10
+          `,
+          format: 'JSONEachRow',
+        }),
+
+        // Skill adoption rate (how many users use skills)
+        clickhouse.query({
+          query: `
+            SELECT
+              count(DISTINCT user_id) as total_users,
+              count(DISTINCT CASE WHEN prompt_type IN ('skill', 'command') THEN user_id END) as skill_users
+            FROM ai_prompts
+            WHERE timestamp >= now() - INTERVAL ${days} DAY
+              AND user_id != ''
+          `,
+          format: 'JSONEachRow',
+        }),
       ])
 
-      const [tokenDataRaw, efficiencyDataRaw] = await Promise.all([
+      const [tokenDataRaw, efficiencyDataRaw, skillUsersDataRaw, skillAdoptionDataRaw] = await Promise.all([
         tokenResult.json(),
         efficiencyResult.json(),
+        skillUsersResult.json(),
+        skillAdoptionResult.json(),
       ])
 
       const tokenData = tokenDataRaw as { user_id: string; user_email: string; total_tokens: string }[]
       const efficiencyData = efficiencyDataRaw as { user_id: string; user_email: string; cache_hit_rate: number; request_count: string }[]
+      const skillUsersData = skillUsersDataRaw as { user_id: string; user_email: string; skill_count: string; top_skill: string }[]
+      const skillAdoptionData = skillAdoptionDataRaw as { total_users: string; skill_users: string }[]
 
-      // Collect user_ids that need email lookup from Supabase (those without email in ClickHouse)
+      // Collect user_ids that need email lookup (those without email in MV)
       const userIdsNeedingLookup = new Set<string>()
       for (const row of tokenData) {
         if (!row.user_email && row.user_id) {
@@ -102,19 +152,66 @@ export async function GET(req: Request) {
           userIdsNeedingLookup.add(row.user_id)
         }
       }
+      for (const row of skillUsersData) {
+        if (!row.user_email && row.user_id) {
+          userIdsNeedingLookup.add(row.user_id)
+        }
+      }
 
-      // Lookup emails from Supabase for users without email in ClickHouse
+      // Lookup emails from claude_code_logs for users without email in MV
+      // Also lookup zeude.user.id (Supabase UUID) from ResourceAttributes
       const userIdToEmail = new Map<string, string>()
-      if (userIdsNeedingLookup.size > 0) {
-        const supabase = createServerClient()
-        const { data: users } = await supabase
-          .from('zeude_users')
-          .select('id, email')
-          .in('id', Array.from(userIdsNeedingLookup))
+      const userIdToZeudeId = new Map<string, string>()  // ClickHouse user_id -> Supabase UUID
 
-        if (users) {
-          for (const user of users) {
-            userIdToEmail.set(user.id, user.email)
+      if (userIdsNeedingLookup.size > 0) {
+        const userIdList = Array.from(userIdsNeedingLookup).map(id => `'${id}'`).join(',')
+        const emailLookupResult = await clickhouse.query({
+          query: `
+            SELECT DISTINCT
+              LogAttributes['user.id'] as user_id,
+              LogAttributes['user.email'] as user_email,
+              ResourceAttributes['zeude.user.id'] as zeude_user_id
+            FROM claude_code_logs
+            WHERE LogAttributes['user.id'] IN (${userIdList})
+          `,
+          format: 'JSONEachRow',
+        })
+        const emailData = await emailLookupResult.json() as { user_id: string; user_email: string; zeude_user_id: string }[]
+        for (const row of emailData) {
+          if (row.user_email && !userIdToEmail.has(row.user_id)) {
+            userIdToEmail.set(row.user_id, row.user_email)
+          }
+          if (row.zeude_user_id && !userIdToZeudeId.has(row.user_id)) {
+            userIdToZeudeId.set(row.user_id, row.zeude_user_id)
+          }
+        }
+
+        // For users still without email, lookup from Supabase using zeude.user.id
+        const zeudeIdsNeedingLookup = new Set<string>()
+        for (const userId of userIdsNeedingLookup) {
+          if (!userIdToEmail.has(userId) && userIdToZeudeId.has(userId)) {
+            zeudeIdsNeedingLookup.add(userIdToZeudeId.get(userId)!)
+          }
+        }
+
+        if (zeudeIdsNeedingLookup.size > 0) {
+          const supabase = createServerClient()
+          const { data: users } = await supabase
+            .from('zeude_users')
+            .select('id, email')
+            .in('id', Array.from(zeudeIdsNeedingLookup))
+
+          if (users) {
+            const zeudeIdToEmail = new Map<string, string>()
+            for (const user of users) {
+              zeudeIdToEmail.set(user.id, user.email)
+            }
+            // Map back to ClickHouse user_id
+            for (const [userId, zeudeId] of userIdToZeudeId) {
+              if (!userIdToEmail.has(userId) && zeudeIdToEmail.has(zeudeId)) {
+                userIdToEmail.set(userId, zeudeIdToEmail.get(zeudeId)!)
+              }
+            }
           }
         }
       }
@@ -147,9 +244,29 @@ export async function GET(req: Request) {
         }
       })
 
+      // Format skill users leaderboard
+      const topSkillUsers: SkillLeaderboardUser[] = skillUsersData.map((row, index) => ({
+        rank: index + 1,
+        userName: getDisplayName(row.user_id, row.user_email),
+        skillCount: parseInt(row.skill_count) || 0,
+        topSkill: row.top_skill || '',
+      }))
+
+      // Calculate skill adoption
+      const adoptionRow = skillAdoptionData[0] || { total_users: '0', skill_users: '0' }
+      const totalUsers = parseInt(adoptionRow.total_users) || 0
+      const skillUsers = parseInt(adoptionRow.skill_users) || 0
+      const skillAdoption = {
+        totalUsers,
+        skillUsers,
+        adoptionRate: totalUsers > 0 ? Math.round((skillUsers / totalUsers) * 100) : 0,
+      }
+
       const response: LeaderboardResponse = {
         topTokenUsers,
         topEfficiencyUsers,
+        topSkillUsers,
+        skillAdoption,
         period,
         updatedAt: new Date().toISOString(),
       }

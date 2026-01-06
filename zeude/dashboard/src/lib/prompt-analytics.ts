@@ -283,3 +283,274 @@ export async function searchPrompts(
   })
   return result.json()
 }
+
+// ============================================================================
+// Skill/Command/Agent Usage Analytics
+// ============================================================================
+
+export interface PromptTypeStats {
+  prompt_type: string
+  count: number
+  percentage: number
+}
+
+export interface SkillUsage {
+  invoked_name: string
+  count: number
+  last_used: string
+}
+
+export interface SkillUsageTrend {
+  date: string
+  natural: number
+  skill: number
+  command: number
+  agent: number
+}
+
+// Get prompt type distribution for a user
+async function _getUserPromptTypeStats(
+  identifier: UserIdentifier,
+  days: number = 30
+): Promise<PromptTypeStats[]> {
+  const clickhouse = getClickHouseClient()
+  if (!clickhouse) return []
+
+  const { clause, params } = buildUserWhereClause(identifier)
+
+  const result = await clickhouse.query({
+    query: `
+      SELECT
+        prompt_type,
+        count() as count
+      FROM ai_prompts
+      WHERE ${clause}
+        AND timestamp >= now() - INTERVAL {days:UInt32} DAY
+      GROUP BY prompt_type
+      ORDER BY count DESC
+    `,
+    query_params: { ...params, days },
+    format: 'JSONEachRow',
+  })
+
+  const data = await result.json() as { prompt_type: string; count: string }[]
+  const total = data.reduce((sum, row) => sum + parseInt(row.count), 0)
+
+  return data.map(row => ({
+    prompt_type: row.prompt_type || 'natural',
+    count: parseInt(row.count),
+    percentage: total > 0 ? Math.round((parseInt(row.count) / total) * 100) : 0
+  }))
+}
+
+export const getUserPromptTypeStats = unstable_cache(
+  _getUserPromptTypeStats,
+  ['user-prompt-type-stats'],
+  { revalidate: 60 }
+)
+
+// Get top skills/commands used by a user
+async function _getUserTopSkills(
+  identifier: UserIdentifier,
+  days: number = 30,
+  limit: number = 20
+): Promise<SkillUsage[]> {
+  const clickhouse = getClickHouseClient()
+  if (!clickhouse) return []
+
+  const { clause, params } = buildUserWhereClause(identifier)
+
+  const result = await clickhouse.query({
+    query: `
+      SELECT
+        invoked_name,
+        count() as count,
+        max(timestamp) as last_used
+      FROM ai_prompts
+      WHERE ${clause}
+        AND timestamp >= now() - INTERVAL {days:UInt32} DAY
+        AND prompt_type IN ('skill', 'command', 'agent')
+        AND invoked_name != ''
+      GROUP BY invoked_name
+      ORDER BY count DESC
+      LIMIT {limit:UInt32}
+    `,
+    query_params: { ...params, days, limit },
+    format: 'JSONEachRow',
+  })
+
+  const data = await result.json() as { invoked_name: string; count: string; last_used: string }[]
+  return data.map(row => ({
+    invoked_name: row.invoked_name,
+    count: parseInt(row.count),
+    last_used: row.last_used
+  }))
+}
+
+export const getUserTopSkills = unstable_cache(
+  _getUserTopSkills,
+  ['user-top-skills'],
+  { revalidate: 60 }
+)
+
+// Get team prompt type distribution
+async function _getTeamPromptTypeStats(
+  team: string,
+  days: number = 30
+): Promise<PromptTypeStats[]> {
+  const clickhouse = getClickHouseClient()
+  if (!clickhouse) return []
+
+  const result = await clickhouse.query({
+    query: `
+      SELECT
+        prompt_type,
+        count() as count
+      FROM ai_prompts
+      WHERE team = {team:String}
+        AND timestamp >= now() - INTERVAL {days:UInt32} DAY
+      GROUP BY prompt_type
+      ORDER BY count DESC
+    `,
+    query_params: { team, days },
+    format: 'JSONEachRow',
+  })
+
+  const data = await result.json() as { prompt_type: string; count: string }[]
+  const total = data.reduce((sum, row) => sum + parseInt(row.count), 0)
+
+  return data.map(row => ({
+    prompt_type: row.prompt_type || 'natural',
+    count: parseInt(row.count),
+    percentage: total > 0 ? Math.round((parseInt(row.count) / total) * 100) : 0
+  }))
+}
+
+export const getTeamPromptTypeStats = unstable_cache(
+  _getTeamPromptTypeStats,
+  ['team-prompt-type-stats'],
+  { revalidate: 60 }
+)
+
+// Get team top skills/commands
+async function _getTeamTopSkills(
+  team: string,
+  days: number = 30,
+  limit: number = 20
+): Promise<SkillUsage[]> {
+  const clickhouse = getClickHouseClient()
+  if (!clickhouse) return []
+
+  const result = await clickhouse.query({
+    query: `
+      SELECT
+        invoked_name,
+        count() as count,
+        max(timestamp) as last_used
+      FROM ai_prompts
+      WHERE team = {team:String}
+        AND timestamp >= now() - INTERVAL {days:UInt32} DAY
+        AND prompt_type IN ('skill', 'command', 'agent')
+        AND invoked_name != ''
+      GROUP BY invoked_name
+      ORDER BY count DESC
+      LIMIT {limit:UInt32}
+    `,
+    query_params: { team, days, limit },
+    format: 'JSONEachRow',
+  })
+
+  const data = await result.json() as { invoked_name: string; count: string; last_used: string }[]
+  return data.map(row => ({
+    invoked_name: row.invoked_name,
+    count: parseInt(row.count),
+    last_used: row.last_used
+  }))
+}
+
+export const getTeamTopSkills = unstable_cache(
+  _getTeamTopSkills,
+  ['team-top-skills'],
+  { revalidate: 60 }
+)
+
+// Get skill usage trend over time (for charts)
+async function _getSkillUsageTrend(
+  team: string,
+  days: number = 14
+): Promise<SkillUsageTrend[]> {
+  const clickhouse = getClickHouseClient()
+  if (!clickhouse) return []
+
+  const result = await clickhouse.query({
+    query: `
+      SELECT
+        toDate(timestamp) as date,
+        countIf(prompt_type = 'natural' OR prompt_type = '') as natural,
+        countIf(prompt_type = 'skill') as skill,
+        countIf(prompt_type = 'command') as command,
+        countIf(prompt_type = 'agent') as agent
+      FROM ai_prompts
+      WHERE team = {team:String}
+        AND timestamp >= now() - INTERVAL {days:UInt32} DAY
+      GROUP BY date
+      ORDER BY date ASC
+    `,
+    query_params: { team, days },
+    format: 'JSONEachRow',
+  })
+
+  const data = await result.json() as { date: string; natural: string; skill: string; command: string; agent: string }[]
+  return data.map(row => ({
+    date: row.date,
+    natural: parseInt(row.natural),
+    skill: parseInt(row.skill),
+    command: parseInt(row.command),
+    agent: parseInt(row.agent)
+  }))
+}
+
+export const getSkillUsageTrend = unstable_cache(
+  _getSkillUsageTrend,
+  ['skill-usage-trend'],
+  { revalidate: 60 }
+)
+
+// Get skill adoption rate (percentage of users using skills)
+async function _getSkillAdoptionRate(
+  team: string,
+  days: number = 30
+): Promise<{ total_users: number; skill_users: number; adoption_rate: number }> {
+  const clickhouse = getClickHouseClient()
+  if (!clickhouse) return { total_users: 0, skill_users: 0, adoption_rate: 0 }
+
+  const result = await clickhouse.query({
+    query: `
+      SELECT
+        count(DISTINCT user_id) as total_users,
+        count(DISTINCT CASE WHEN prompt_type IN ('skill', 'command', 'agent') THEN user_id END) as skill_users
+      FROM ai_prompts
+      WHERE team = {team:String}
+        AND timestamp >= now() - INTERVAL {days:UInt32} DAY
+    `,
+    query_params: { team, days },
+    format: 'JSONEachRow',
+  })
+
+  const data = await result.json() as { total_users: string; skill_users: string }[]
+  const row = data[0] || { total_users: '0', skill_users: '0' }
+  const totalUsers = parseInt(row.total_users)
+  const skillUsers = parseInt(row.skill_users)
+
+  return {
+    total_users: totalUsers,
+    skill_users: skillUsers,
+    adoption_rate: totalUsers > 0 ? Math.round((skillUsers / totalUsers) * 100) : 0
+  }
+}
+
+export const getSkillAdoptionRate = unstable_cache(
+  _getSkillAdoptionRate,
+  ['skill-adoption-rate'],
+  { revalidate: 120 }
+)

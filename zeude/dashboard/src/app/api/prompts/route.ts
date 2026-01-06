@@ -10,6 +10,35 @@ interface PromptPayload {
   prompt: string
   cwd?: string
   timestamp?: string
+  // Optional: client can explicitly specify prompt type
+  promptType?: 'natural' | 'skill' | 'command' | 'agent'
+  invokedName?: string
+}
+
+// Detect prompt type from text (e.g., /skill-name, /command)
+// Pattern: starts with / followed by alphanumeric, dashes, underscores, or colons
+const SKILL_PATTERN = /^\/([a-zA-Z0-9_:-]+)/
+
+function detectPromptType(prompt: string): { promptType: string; invokedName: string } {
+  const trimmed = prompt.trim()
+  const match = trimmed.match(SKILL_PATTERN)
+
+  if (match) {
+    const name = match[1]
+    // Skills with colons (e.g., /bmad:workflow) or specific prefixes
+    if (name.includes(':')) {
+      return { promptType: 'skill', invokedName: name }
+    }
+    // Built-in commands (help, clear, etc.) - these are not tracked as skills
+    const builtinCommands = ['help', 'clear', 'compact', 'config', 'cost', 'doctor', 'init', 'login', 'logout', 'memory', 'model', 'permissions', 'review', 'status', 'tasks', 'vim']
+    if (builtinCommands.includes(name.toLowerCase())) {
+      return { promptType: 'command', invokedName: name }
+    }
+    // Assume other /xxx patterns are skills
+    return { promptType: 'skill', invokedName: name }
+  }
+
+  return { promptType: 'natural', invokedName: '' }
 }
 
 // POST: Receive prompt from CLI hook
@@ -64,6 +93,12 @@ export async function POST(req: Request) {
       return Response.json({ error: 'Prompt is required' }, { status: 400 })
     }
 
+    // Detect prompt type (skill/command/agent/natural)
+    // Client can override with explicit promptType/invokedName
+    const detected = detectPromptType(body.prompt)
+    const promptType = body.promptType || detected.promptType
+    const invokedName = body.invokedName || detected.invokedName
+
     // Insert into ClickHouse
     await clickhouse.insert({
       table: 'ai_prompts',
@@ -75,6 +110,8 @@ export async function POST(req: Request) {
         timestamp: body.timestamp || new Date().toISOString(),
         prompt_text: body.prompt,
         prompt_length: body.prompt.length,
+        prompt_type: promptType,
+        invoked_name: invokedName,
         project_path: body.cwd || '',
         working_directory: body.cwd || '',
       }],

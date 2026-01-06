@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Trophy, Zap, RefreshCw, Medal } from 'lucide-react'
+import { Trophy, Zap, RefreshCw, Medal, Wand2, Users } from 'lucide-react'
 
 interface LeaderboardUser {
   rank: number
@@ -12,9 +12,22 @@ interface LeaderboardUser {
   formattedValue: string
 }
 
+interface SkillLeaderboardUser {
+  rank: number
+  userName: string
+  skillCount: number
+  topSkill: string
+}
+
 interface LeaderboardData {
   topTokenUsers: LeaderboardUser[]
   topEfficiencyUsers: LeaderboardUser[]
+  topSkillUsers: SkillLeaderboardUser[]
+  skillAdoption: {
+    totalUsers: number
+    skillUsers: number
+    adoptionRate: number
+  }
   period: string
   updatedAt: string
 }
@@ -175,6 +188,98 @@ export default function LeaderboardPage() {
             ) : (
               <div className="text-center py-8 text-muted-foreground">
                 No data available
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Skill Usage Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Skill Adoption Stats */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Users className="h-5 w-5 text-blue-500" />
+              Skill Adoption
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              How many users leverage workflows
+            </p>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="h-24 bg-muted animate-pulse rounded-lg" />
+            ) : data?.skillAdoption ? (
+              <div className="space-y-4">
+                <div className="text-center">
+                  <div className="text-4xl font-bold text-blue-600">
+                    {data.skillAdoption.adoptionRate}%
+                  </div>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    {data.skillAdoption.skillUsers} of {data.skillAdoption.totalUsers} users
+                  </p>
+                </div>
+                <div className="w-full bg-muted rounded-full h-2">
+                  <div
+                    className="bg-blue-500 h-2 rounded-full transition-all"
+                    style={{ width: `${data.skillAdoption.adoptionRate}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 text-muted-foreground">
+                No data available
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Top Skill Users */}
+        <Card className="lg:col-span-2">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Wand2 className="h-5 w-5 text-purple-500" />
+              Top Skill Users
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Most skill/command invocations
+            </p>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="space-y-2">
+                {[...Array(5)].map((_, i) => (
+                  <div key={i} className="h-12 bg-muted animate-pulse rounded-lg" />
+                ))}
+              </div>
+            ) : data?.topSkillUsers.length ? (
+              <div className="space-y-2">
+                {data.topSkillUsers.slice(0, 5).map((user) => (
+                  <div
+                    key={user.rank}
+                    className={`flex items-center justify-between p-3 rounded-lg border ${getRankBg(user.rank)}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {getRankIcon(user.rank)}
+                      <div>
+                        <span className="font-medium">{user.userName}</span>
+                        {user.topSkill && (
+                          <span className="text-xs text-muted-foreground ml-2">
+                            Top: /{user.topSkill}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono text-sm font-semibold text-purple-600">
+                      {user.skillCount} calls
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-8 text-muted-foreground">
+                No skill usage data yet
               </div>
             )}
           </CardContent>

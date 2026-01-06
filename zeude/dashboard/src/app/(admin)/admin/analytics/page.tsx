@@ -19,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { TrendingUp, Zap, DollarSign, Database, RefreshCw, Wrench } from 'lucide-react'
+import { TrendingUp, Zap, DollarSign, Database, RefreshCw, Wrench, Wand2, Users } from 'lucide-react'
 import {
   LineChart,
   Line,
@@ -95,6 +95,28 @@ interface UserInsights {
   }
 }
 
+interface PromptTypeStats {
+  prompt_type: string
+  count: number
+  percentage: number
+}
+
+interface SkillUsage {
+  invoked_name: string
+  count: number
+  last_used: string
+}
+
+interface SkillData {
+  promptTypeStats: PromptTypeStats[]
+  topSkills: SkillUsage[]
+  adoptionRate: {
+    total_users: number
+    skill_users: number
+    adoption_rate: number
+  }
+}
+
 type Period = '7d' | '30d' | '90d'
 
 export default function AnalyticsPage() {
@@ -104,6 +126,7 @@ export default function AnalyticsPage() {
   const [userUsage, setUserUsage] = useState<UserUsage[]>([])
   const [trend, setTrend] = useState<TrendPoint[]>([])
   const [efficiency, setEfficiency] = useState<UserEfficiency[]>([])
+  const [skillData, setSkillData] = useState<SkillData | null>(null)
 
   // Efficiency sorting
   type SortField = 'userName' | 'cacheHitRate' | 'contextGrowthRate' | 'retryDensity' | 'avgInputPerRequest' | 'efficiencyScore'
@@ -119,9 +142,11 @@ export default function AnalyticsPage() {
   const fetchData = useCallback(async () => {
     setLoading(true)
     try {
-      const [usageRes, efficiencyRes] = await Promise.all([
+      const days = period === '7d' ? 7 : period === '30d' ? 30 : 90
+      const [usageRes, efficiencyRes, skillsRes] = await Promise.all([
         fetch(`/api/admin/analytics/usage?period=${period}`),
         fetch('/api/admin/analytics/efficiency'),
+        fetch(`/api/admin/analytics/skills?days=${days}`),
       ])
 
       const usageData = await usageRes.json()
@@ -135,6 +160,11 @@ export default function AnalyticsPage() {
 
       if (efficiencyRes.ok) {
         setEfficiency(efficiencyData.byUser)
+      }
+
+      if (skillsRes.ok) {
+        const skillsData = await skillsRes.json()
+        setSkillData(skillsData)
       }
     } catch (error) {
       console.error('Failed to fetch analytics:', error)
@@ -440,6 +470,122 @@ export default function AnalyticsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Skill Usage Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Skill Adoption */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg flex items-center gap-2">
+              <Users className="h-5 w-5 text-blue-500" />
+              Skill Adoption
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Workflow usage across team
+            </p>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="h-32 bg-muted animate-pulse rounded-lg" />
+            ) : skillData?.adoptionRate ? (
+              <div className="space-y-4">
+                <div className="text-center">
+                  <div className="text-5xl font-bold text-blue-600">
+                    {skillData.adoptionRate.adoption_rate}%
+                  </div>
+                  <p className="text-sm text-muted-foreground mt-2">
+                    {skillData.adoptionRate.skill_users} of {skillData.adoptionRate.total_users} users
+                  </p>
+                </div>
+                <div className="w-full bg-muted rounded-full h-3">
+                  <div
+                    className="bg-blue-500 h-3 rounded-full transition-all"
+                    style={{ width: `${skillData.adoptionRate.adoption_rate}%` }}
+                  />
+                </div>
+                {skillData.promptTypeStats && skillData.promptTypeStats.length > 0 && (
+                  <div className="pt-4 border-t space-y-2">
+                    {skillData.promptTypeStats.map((stat) => (
+                      <div key={stat.prompt_type} className="flex justify-between text-sm">
+                        <span className="capitalize text-muted-foreground">
+                          {stat.prompt_type === 'natural' ? 'Natural Language' : stat.prompt_type}
+                        </span>
+                        <span className="font-mono">
+                          {stat.count.toLocaleString()} ({stat.percentage}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-center py-8 text-muted-foreground">
+                No skill data available
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Top Skills */}
+        <Card className="lg:col-span-2">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg flex items-center gap-2">
+              <Wand2 className="h-5 w-5 text-purple-500" />
+              Top Skills & Commands
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Most frequently used workflows
+            </p>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="space-y-2">
+                {[...Array(5)].map((_, i) => (
+                  <div key={i} className="h-10 bg-muted animate-pulse rounded" />
+                ))}
+              </div>
+            ) : skillData?.topSkills && skillData.topSkills.length > 0 ? (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Skill / Command</TableHead>
+                    <TableHead className="text-right">Usage</TableHead>
+                    <TableHead className="text-right hidden sm:table-cell">Last Used</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {skillData.topSkills.slice(0, 10).map((skill, index) => (
+                    <TableRow key={skill.invoked_name}>
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-6 text-center text-xs font-bold ${
+                            index === 0 ? 'text-yellow-500' :
+                            index === 1 ? 'text-gray-400' :
+                            index === 2 ? 'text-amber-600' : 'text-muted-foreground'
+                          }`}>
+                            {index + 1}
+                          </span>
+                          <code className="text-purple-600">/{skill.invoked_name}</code>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right font-mono">
+                        {skill.count.toLocaleString()}
+                      </TableCell>
+                      <TableCell className="text-right text-muted-foreground text-sm hidden sm:table-cell">
+                        {new Date(skill.last_used).toLocaleDateString()}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <div className="text-center py-8 text-muted-foreground">
+                No skill usage data yet
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       {/* User Insights Modal */}
       <Dialog open={insightsOpen} onOpenChange={setInsightsOpen}>

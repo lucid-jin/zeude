@@ -13,6 +13,11 @@ CREATE TABLE IF NOT EXISTS ai_prompts (
     prompt_text String,
     prompt_length UInt32,
 
+    -- Prompt type tracking (added in migration 007)
+    -- Tracks whether user invoked a skill/command/agent vs natural language
+    prompt_type LowCardinality(String) DEFAULT 'natural',  -- 'natural', 'skill', 'command', 'agent'
+    invoked_name String DEFAULT '',  -- Skill slug, command name, or agent name
+
     -- Context
     project_path String,
     working_directory String,
@@ -21,7 +26,8 @@ CREATE TABLE IF NOT EXISTS ai_prompts (
     INDEX idx_user_id_time (user_id, timestamp) TYPE minmax GRANULARITY 1,
     INDEX idx_user_email_time (user_email, timestamp) TYPE minmax GRANULARITY 1,
     INDEX idx_team (team) TYPE bloom_filter GRANULARITY 1,
-    INDEX idx_prompt_text (prompt_text) TYPE tokenbf_v1(10240, 3, 0) GRANULARITY 1
+    INDEX idx_prompt_text (prompt_text) TYPE tokenbf_v1(10240, 3, 0) GRANULARITY 1,
+    INDEX idx_prompt_type (prompt_type) TYPE bloom_filter GRANULARITY 1
 )
 ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(timestamp)

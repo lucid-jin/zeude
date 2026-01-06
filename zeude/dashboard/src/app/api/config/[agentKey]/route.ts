@@ -175,7 +175,8 @@ export async function GET(
       serverCount: applicableServers.length,
       skillCount: skillsList.length,
       hookCount: hooksList.length,
-      // User info for hook env var injection
+      // User info for hook env var injection and OTEL telemetry
+      userId: user.id,  // Supabase UUID - used to match ClickHouse data with Supabase
       userEmail: user.email,
       team: user.team || 'default',
     })

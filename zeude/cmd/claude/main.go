@@ -31,26 +31,26 @@ func main() {
 	// 1. Check for updates (fail-open, runs in background concept but blocking for simplicity)
 	autoupdate.Check()
 
-	// 2. Find real claude binary
+	// 3. Find real claude binary
 	realClaude, err := resolver.FindRealBinary()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "zeude: %v\n", err)
 		os.Exit(1)
 	}
 
-	// 3. Sync MCP configuration from dashboard (fail-open)
+	// 4. Sync MCP configuration from dashboard (fail-open)
 	// Returns user info for OTEL injection (helps Bedrock users who don't have email in telemetry)
 	syncResult := mcpconfig.Sync()
 
-	// 4. Show startup banner (only in interactive mode)
+	// 5. Show startup banner (only in interactive mode)
 	if interactive {
 		showStartupBanner(syncResult)
 	}
 
-	// 5. Inject telemetry environment variables (only if not already set)
+	// 6. Inject telemetry environment variables (only if not already set)
 	injectTelemetryEnv(syncResult)
 
-	// 6. Exec real claude (replaces this process - no PTY needed!)
+	// 7. Exec real claude (replaces this process - no PTY needed!)
 	// This is fail-open: if syscall.Exec fails, we exit with error
 	err = syscall.Exec(realClaude, os.Args, os.Environ())
 	if err != nil {
@@ -81,6 +81,7 @@ func isInteractive() bool {
 
 	return true
 }
+
 
 // showStartupBanner displays a welcome message with sync status
 func showStartupBanner(syncResult mcpconfig.SyncResult) {
@@ -146,6 +147,10 @@ func injectTelemetryEnv(syncResult mcpconfig.SyncResult) {
 
 	// Inject Zeude user info as OTEL resource attributes
 	// This helps identify Bedrock users who don't have email in native telemetry
+	// and allows matching ClickHouse data with Supabase users
+	if syncResult.UserID != "" {
+		injectResourceAttribute("zeude.user.id", syncResult.UserID)
+	}
 	if syncResult.UserEmail != "" {
 		injectResourceAttribute("zeude.user.email", syncResult.UserEmail)
 	}

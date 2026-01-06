@@ -17,14 +17,83 @@ import (
 var Version = "dev"
 
 const (
-	checkInterval    = 24 * time.Hour
-	updateTimeout    = 30 * time.Second
-	defaultUpdateURL = "https://cc.zep.works/releases"
+	checkInterval       = 24 * time.Hour
+	forceUpdateInterval = 12 * time.Hour // Force update if not updated in 12 hours
+	updateTimeout       = 30 * time.Second
+	defaultUpdateURL    = "https://cc.zep.works/releases"
 )
+
+// RequiresUpdate checks if an update is required (more than forceUpdateInterval since last successful update).
+// Returns true if update is required, false otherwise.
+// This is used to enforce periodic updates.
+func RequiresUpdate() bool {
+	if Version == "dev" {
+		return false
+	}
+
+	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
+	lastSuccessFile := filepath.Join(configDir, "last_successful_update")
+
+	info, err := os.Stat(lastSuccessFile)
+	if err != nil {
+		// File doesn't exist - first time user or never updated successfully
+		// Be lenient: create the file and don't require update yet
+		touchFile(lastSuccessFile)
+		return false
+	}
+
+	return time.Since(info.ModTime()) > forceUpdateInterval
+}
+
+// TimeSinceLastUpdate returns how long since the last successful update
+func TimeSinceLastUpdate() time.Duration {
+	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
+	lastSuccessFile := filepath.Join(configDir, "last_successful_update")
+
+	info, err := os.Stat(lastSuccessFile)
+	if err != nil {
+		return 0
+	}
+
+	return time.Since(info.ModTime())
+}
+
+// MarkUpdateSuccess marks the current time as last successful update
+func MarkUpdateSuccess() {
+	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
+	lastSuccessFile := filepath.Join(configDir, "last_successful_update")
+	touchFile(lastSuccessFile)
+}
+
+// touchFile creates or updates the modification time of a file
+func touchFile(path string) {
+	// Ensure directory exists
+	os.MkdirAll(filepath.Dir(path), 0755)
+	f, err := os.Create(path)
+	if err == nil {
+		f.Close()
+	}
+}
+
+// writeCurrentVersion writes the current version to ~/.zeude/current_version
+// This allows the update checker hook to compare versions
+func writeCurrentVersion() {
+	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
+	versionFile := filepath.Join(configDir, "current_version")
+
+	// Ensure directory exists
+	os.MkdirAll(configDir, 0755)
+
+	// Write version
+	os.WriteFile(versionFile, []byte(Version), 0644)
+}
 
 // Check checks for updates and self-updates if a newer version is available.
 // This is fail-open: any error is logged and execution continues.
 func Check() {
+	// Always write current version for hook to read
+	writeCurrentVersion()
+
 	if Version == "dev" {
 		// Skip update check for development builds
 		return
@@ -50,6 +119,8 @@ func Check() {
 
 	// Compare versions
 	if !isNewer(remoteVersion, Version) {
+		// Already up to date - mark as successful
+		MarkUpdateSuccess()
 		return
 	}
 
@@ -62,6 +133,9 @@ func Check() {
 		fmt.Fprintf(os.Stderr, " \033[1;31mfailed\033[0m: %v\n", err)
 		return
 	}
+
+	// Mark update as successful
+	MarkUpdateSuccess()
 
 	fmt.Fprintf(os.Stderr, " \033[1;32mdone!\033[0m\n")
 	fmt.Fprintf(os.Stderr, "\033[1;34m[zeude]\033[0m Updated to %s. Changes take effect on next run.\n\n", remoteVersion)
