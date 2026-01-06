@@ -65,11 +65,14 @@ export async function POST(req: Request) {
     const improvePattern = /(?:개선|improve|better|더\s*잘|향상).*(?:프롬프트|prompt|방법)|(?:프롬프트|prompt).*(?:개선|improve)/i
 
     // Detect intent and fetch relevant data
+    // Use user.id as primary identifier (works for Bedrock users who don't have email)
+    const userIdentifier = { userId: session.user.id }
+
     if (personalAnalysisPattern.test(userMessage)) {
       // User wants personal prompt analysis
       const [prompts, stats] = await Promise.all([
-        getUserPrompts(session.user.email, 20),
-        getUserPromptStats(session.user.email, 30),
+        getUserPrompts(userIdentifier, 20),
+        getUserPromptStats(userIdentifier, 30),
       ])
 
       contextData = `
@@ -94,11 +97,14 @@ ${prompts.slice(0, 5).map((p, i) => `${i + 1}. "${p.prompt_text.substring(0, 100
 ${trends.slice(0, 7).map(t => `- ${t.date}: ${t.total_prompts}개 프롬프트, ${t.unique_users}명 사용자, 평균 ${Math.round(Number(t.avg_length))}자`).join('\n')}
 
 [팀 프롬프트 패턴 - 최근 샘플]
-${patterns.slice(0, 5).map((p, i) => `${i + 1}. [${p.user_email.split('@')[0]}] "${p.prompt_text.substring(0, 80)}..."`).join('\n')}
+${patterns.slice(0, 5).map((p, i) => {
+        const displayName = p.user_email ? p.user_email.split('@')[0] : (p.user_id || 'Unknown')
+        return `${i + 1}. [${displayName}] "${p.prompt_text.substring(0, 80)}..."`
+      }).join('\n')}
 `
     } else if (improvePattern.test(userMessage)) {
       // User wants improvement suggestions
-      const prompts = await getUserPrompts(session.user.email, 10)
+      const prompts = await getUserPrompts(userIdentifier, 10)
 
       contextData = `
 [개선 요청 - 사용자의 최근 프롬프트]

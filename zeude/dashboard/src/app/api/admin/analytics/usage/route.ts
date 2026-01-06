@@ -1,5 +1,6 @@
 import { getSession } from '@/lib/session'
 import { getClickHouseClient } from '@/lib/clickhouse'
+import { createServerClient } from '@/lib/supabase'
 
 interface UsageSummary {
   totalInputTokens: number
@@ -106,8 +107,8 @@ export async function GET(req: Request) {
         clickhouse.query({
           query: `
             SELECT
-              user_email,
               user_id,
+              any(user_email) as user_email,
               sum(input_tokens) as input_tokens,
               sum(output_tokens) as output_tokens,
               sum(cache_read_tokens) as cache_read_tokens,
@@ -115,7 +116,7 @@ export async function GET(req: Request) {
               sum(request_count) as request_count
             FROM token_usage_hourly
             WHERE hour >= now() - INTERVAL ${days} DAY
-            GROUP BY user_email, user_id
+            GROUP BY user_id
             ORDER BY input_tokens DESC
           `,
           format: 'JSONEachRow',
@@ -175,6 +176,36 @@ export async function GET(req: Request) {
         cost: Math.round((parseFloat(row.cost) || 0) * 100) / 100,
       }))
 
+      // Collect user_ids that need email lookup from Supabase
+      const userIdsNeedingLookup = new Set<string>()
+      for (const row of userData) {
+        if (!row.user_email && row.user_id) {
+          userIdsNeedingLookup.add(row.user_id)
+        }
+      }
+
+      // Lookup emails from Supabase for users without email in ClickHouse
+      const userIdToEmail = new Map<string, string>()
+      if (userIdsNeedingLookup.size > 0) {
+        const supabase = createServerClient()
+        const { data: users } = await supabase
+          .from('zeude_users')
+          .select('id, email')
+          .in('id', Array.from(userIdsNeedingLookup))
+
+        if (users) {
+          for (const user of users) {
+            userIdToEmail.set(user.id, user.email)
+          }
+        }
+      }
+
+      // Helper to get display name
+      const getDisplayName = (userId: string, chEmail: string): string => {
+        if (chEmail) return chEmail
+        return userIdToEmail.get(userId) || userId || 'Unknown'
+      }
+
       // Process users - cost comes directly from query
       const byUser: UserUsage[] = userData.map(row => {
         const inputTokens = parseInt(row.input_tokens) || 0
@@ -183,7 +214,7 @@ export async function GET(req: Request) {
 
         return {
           userId: row.user_id || row.user_email,
-          userName: row.user_email || row.user_id || 'Unknown',
+          userName: getDisplayName(row.user_id, row.user_email),
           team: '',
           inputTokens,
           outputTokens: parseInt(row.output_tokens) || 0,

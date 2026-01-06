@@ -1,5 +1,6 @@
 import { getSession } from '@/lib/session'
 import { getClickHouseClient } from '@/lib/clickhouse'
+import { createServerClient } from '@/lib/supabase'
 
 interface UserEfficiency {
   userId: string
@@ -74,16 +75,34 @@ export async function GET() {
         total_requests: string
       }[]
 
+      // Lookup emails from Supabase for all users
+      const userIds = userData.map(row => row.user_id).filter(Boolean)
+      const userIdToEmail = new Map<string, string>()
+      if (userIds.length > 0) {
+        const supabase = createServerClient()
+        const { data: users } = await supabase
+          .from('zeude_users')
+          .select('id, email')
+          .in('id', userIds)
+
+        if (users) {
+          for (const user of users) {
+            userIdToEmail.set(user.id, user.email)
+          }
+        }
+      }
+
       const byUser: UserEfficiency[] = userData.map(row => {
         const cacheHitRate = row.cache_hit_rate || 0
         const avgInputPerRequest = row.avg_input_per_request || 0
         // These would require more complex queries - using defaults for now
         const contextGrowthRate = 2.0
         const retryDensity = 0.10
+        const userName = userIdToEmail.get(row.user_id) || row.user_id || 'Unknown'
 
         return generateUserEfficiency(
           row.user_id,
-          row.user_id, // TODO: Join with users table to get name
+          userName,
           cacheHitRate,
           avgInputPerRequest,
           contextGrowthRate,

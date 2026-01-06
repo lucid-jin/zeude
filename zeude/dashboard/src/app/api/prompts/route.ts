@@ -69,7 +69,8 @@ export async function POST(req: Request) {
       table: 'ai_prompts',
       values: [{
         session_id: body.sessionId || '',
-        user_email: user.email,
+        user_id: user.id,  // Primary identifier (works for Bedrock users too)
+        user_email: user.email || '',  // May be empty for Bedrock users
         team: user.team || 'default',
         timestamp: body.timestamp || new Date().toISOString(),
         prompt_text: body.prompt,
