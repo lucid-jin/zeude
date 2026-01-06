@@ -18,7 +18,7 @@ NC='\033[0m' # No Color
 INSTALL_DIR="$HOME/.zeude/bin"
 CONFIG_DIR="$HOME/.zeude"
 
-echo -e "${GREEN}Zeude Installer${NC}"
+printf "${GREEN}Zeude Installer${NC}\n"
 echo "======================================"
 
 # Detect OS and architecture
@@ -30,13 +30,13 @@ detect_platform() {
     case "$os" in
         darwin) os="darwin" ;;
         linux) os="linux" ;;
-        *) echo -e "${RED}Unsupported OS: $os${NC}"; exit 1 ;;
+        *) printf "${RED}Unsupported OS: $os${NC}\n"; exit 1 ;;
     esac
 
     case "$arch" in
         x86_64|amd64) arch="amd64" ;;
         arm64|aarch64) arch="arm64" ;;
-        *) echo -e "${RED}Unsupported architecture: $arch${NC}"; exit 1 ;;
+        *) printf "${RED}Unsupported architecture: $arch${NC}\n"; exit 1 ;;
     esac
 
     echo "${os}-${arch}"
@@ -45,7 +45,7 @@ detect_platform() {
 # 1. Detect platform
 echo -n "Detecting platform... "
 PLATFORM=$(detect_platform)
-echo -e "${GREEN}$PLATFORM${NC}"
+printf "${GREEN}$PLATFORM${NC}\n"
 
 # 2. Find real claude location (excluding our shim)
 echo -n "Finding claude binary... "
@@ -69,7 +69,7 @@ if [ -z "$REAL_CLAUDE" ]; then
 fi
 
 if [ -z "$REAL_CLAUDE" ]; then
-    echo -e "${RED}FAILED${NC}"
+    printf "${RED}FAILED${NC}\n"
     echo "Error: claude not found in PATH. Please install claude first."
     echo "  Install: npm install -g @anthropic-ai/claude-code"
     exit 1
@@ -80,32 +80,32 @@ REAL_CLAUDE=$(readlink -f "$REAL_CLAUDE" 2>/dev/null || realpath "$REAL_CLAUDE" 
 
 # Final sanity check: make sure we didn't find our own shim
 if echo "$REAL_CLAUDE" | grep -q "\.zeude/bin"; then
-    echo -e "${RED}FAILED${NC}"
+    printf "${RED}FAILED${NC}\n"
     echo "Error: Could not find original claude binary (only found our shim)."
     echo "Please reinstall claude: npm install -g @anthropic-ai/claude-code"
     exit 1
 fi
 
-echo -e "${GREEN}$REAL_CLAUDE${NC}"
+printf "${GREEN}$REAL_CLAUDE${NC}\n"
 
 # 3. Create directories
 echo -n "Creating directories... "
 mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
-echo -e "${GREEN}OK${NC}"
+printf "${GREEN}OK${NC}\n"
 
 # 4. Store real binary path
 echo -n "Storing real binary path... "
 echo "$REAL_CLAUDE" > "$CONFIG_DIR/real_binary_path"
-echo -e "${GREEN}OK${NC}"
+printf "${GREEN}OK${NC}\n"
 
 # 5. Download pre-built binaries
 echo -n "Downloading zeude shim... "
 SHIM_URL="$DOWNLOAD_BASE/releases/claude-$PLATFORM"
 if curl -fsSL "$SHIM_URL" -o "$INSTALL_DIR/claude" 2>/dev/null; then
     chmod +x "$INSTALL_DIR/claude"
-    echo -e "${GREEN}OK${NC}"
+    printf "${GREEN}OK${NC}\n"
 else
-    echo -e "${RED}FAILED${NC}"
+    printf "${RED}FAILED${NC}\n"
     echo "Error: Failed to download from $SHIM_URL"
     exit 1
 fi
@@ -114,9 +114,9 @@ echo -n "Downloading zeude doctor... "
 DOCTOR_URL="$DOWNLOAD_BASE/releases/zeude-$PLATFORM"
 if curl -fsSL "$DOCTOR_URL" -o "$INSTALL_DIR/zeude" 2>/dev/null; then
     chmod +x "$INSTALL_DIR/zeude"
-    echo -e "${GREEN}OK${NC}"
+    printf "${GREEN}OK${NC}\n"
 else
-    echo -e "${YELLOW}SKIPPED (optional)${NC}"
+    printf "${YELLOW}SKIPPED (optional)${NC}\n"
 fi
 
 # 6. Configure default endpoint and dashboard
@@ -125,7 +125,7 @@ cat > "$CONFIG_DIR/config" << EOF
 endpoint=${ZEUDE_ENDPOINT:-$DEFAULT_ENDPOINT}
 dashboard_url=${ZEUDE_DASHBOARD_URL:-$DEFAULT_DASHBOARD}
 EOF
-echo -e "${GREEN}OK${NC}"
+printf "${GREEN}OK${NC}\n"
 
 # 7. Add to PATH (idempotent)
 PATH_EXPORT='export PATH="$HOME/.zeude/bin:$PATH"'
@@ -146,9 +146,9 @@ if ! grep -q "zeude/bin" "$SHELL_RC" 2>/dev/null; then
     echo "" >> "$SHELL_RC"
     echo "# Zeude - Claude telemetry shim" >> "$SHELL_RC"
     echo "$PATH_EXPORT" >> "$SHELL_RC"
-    echo -e "${GREEN}Added to PATH${NC}"
+    printf "${GREEN}Added to PATH${NC}\n"
 else
-    echo -e "${YELLOW}Already configured${NC}"
+    printf "${YELLOW}Already configured${NC}\n"
 fi
 
 # 8. Install /zeude skill for Claude Code
@@ -203,27 +203,27 @@ open "$DASHBOARD_URL/auth?ott=$OTT"
 
 Execute these steps now using bash commands. If any step fails, explain the error to the user.
 SKILL_EOF
-echo -e "${GREEN}OK${NC}"
+printf "${GREEN}OK${NC}\n"
 
 # 9. Configure agent key if provided
 if [ -n "$ZEUDE_AGENT_KEY" ]; then
     echo -n "Configuring agent key... "
     echo "agent_key=$ZEUDE_AGENT_KEY" > "$CONFIG_DIR/credentials"
     chmod 600 "$CONFIG_DIR/credentials"
-    echo -e "${GREEN}OK${NC}"
+    printf "${GREEN}OK${NC}\n"
 fi
 
 # 10. Summary
 echo ""
-echo -e "${GREEN}Installation complete!${NC}"
+printf "${GREEN}Installation complete!${NC}\n"
 echo "======================================"
 echo "Real claude:  $REAL_CLAUDE"
 echo "Shim binary:  $INSTALL_DIR/claude"
 echo "Config dir:   $CONFIG_DIR"
 echo "Dashboard:    $DEFAULT_DASHBOARD"
 echo ""
-echo -e "${YELLOW}Next steps:${NC}"
-echo "  1. Restart your shell or run: ${BLUE}source $SHELL_RC${NC}"
-echo "  2. Run '${BLUE}zeude doctor${NC}' to verify installation"
-echo "  3. Run '${BLUE}claude${NC}' to start with telemetry enabled"
-echo "  4. Type '${BLUE}/zeude${NC}' in Claude to open the dashboard"
+printf "${YELLOW}Next steps:${NC}\n"
+printf "  1. Restart your shell or run: ${BLUE}source $SHELL_RC${NC}\n"
+printf "  2. Run '${BLUE}zeude doctor${NC}' to verify installation\n"
+printf "  3. Run '${BLUE}claude${NC}' to start with telemetry enabled\n"
+printf "  4. Type '${BLUE}/zeude${NC}' in Claude to open the dashboard\n"

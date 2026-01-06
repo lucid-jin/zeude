@@ -14,10 +14,10 @@ ZEUDE_DIR="$HOME/.zeude"
 CLAUDE_DIR="$HOME/.claude"
 CLAUDE_JSON="$HOME/.claude.json"
 
-echo -e "${RED}Zeude Uninstaller${NC}"
+printf "${RED}Zeude Uninstaller${NC}\n"
 echo "======================================"
 echo ""
-echo -e "${YELLOW}This will remove:${NC}"
+printf "${YELLOW}This will remove:${NC}\n"
 echo "  - Zeude shim and config (~/.zeude/)"
 echo "  - Zeude-installed hooks (~/.claude/hooks/)"
 echo "  - Zeude-managed MCP servers (~/.claude.json)"
@@ -60,9 +60,9 @@ if [ -d "$CLAUDE_DIR/hooks" ]; then
 fi
 
 if [ $HOOKS_REMOVED -gt 0 ]; then
-    echo -e "${GREEN}Removed $HOOKS_REMOVED hooks${NC}"
+    printf "${GREEN}Removed $HOOKS_REMOVED hooks${NC}\n"
 else
-    echo -e "${YELLOW}No hooks found${NC}"
+    printf "${YELLOW}No hooks found${NC}\n"
 fi
 
 # 2. Clean up ~/.claude/settings.json (remove Zeude hook registrations)
@@ -89,16 +89,16 @@ if [ -f "$SETTINGS_FILE" ]; then
           end
         ' "$SETTINGS_FILE" > "$TMP_SETTINGS" 2>/dev/null; then
             mv "$TMP_SETTINGS" "$SETTINGS_FILE"
-            echo -e "${GREEN}OK${NC}"
+            printf "${GREEN}OK${NC}\n"
         else
             rm -f "$TMP_SETTINGS"
-            echo -e "${YELLOW}Failed (jq error)${NC}"
+            printf "${YELLOW}Failed (jq error)${NC}\n"
         fi
     else
-        echo -e "${YELLOW}SKIPPED (jq not installed)${NC}"
+        printf "${YELLOW}SKIPPED (jq not installed)${NC}\n"
     fi
 else
-    echo -e "${YELLOW}Not found${NC}"
+    printf "${YELLOW}Not found${NC}\n"
 fi
 
 # 3. Clean up ~/.claude.json (remove Zeude-managed MCP servers)
@@ -120,15 +120,15 @@ if [ -f "$CLAUDE_JSON" ] && [ -f "$ZEUDE_DIR/managed-keys.json" ]; then
             done
 
             mv "$TMP_CLAUDE" "$CLAUDE_JSON"
-            echo -e "${GREEN}OK${NC}"
+            printf "${GREEN}OK${NC}\n"
         else
-            echo -e "${YELLOW}No managed servers${NC}"
+            printf "${YELLOW}No managed servers${NC}\n"
         fi
     else
-        echo -e "${YELLOW}SKIPPED (jq not installed)${NC}"
+        printf "${YELLOW}SKIPPED (jq not installed)${NC}\n"
     fi
 else
-    echo -e "${YELLOW}Not found${NC}"
+    printf "${YELLOW}Not found${NC}\n"
 fi
 
 # 4. Remove /zeude skill
@@ -136,9 +136,9 @@ echo -n "Removing /zeude skill... "
 SKILL_FILE="$CLAUDE_DIR/commands/zeude.md"
 if [ -f "$SKILL_FILE" ]; then
     rm -f "$SKILL_FILE"
-    echo -e "${GREEN}OK${NC}"
+    printf "${GREEN}OK${NC}\n"
 else
-    echo -e "${YELLOW}Not found${NC}"
+    printf "${YELLOW}Not found${NC}\n"
 fi
 
 # 5. Remove PATH from shell config
@@ -163,18 +163,18 @@ for RC_FILE in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.prof
 done
 
 if [ "$PATH_REMOVED" = true ]; then
-    echo -e "${GREEN}OK${NC}"
+    printf "${GREEN}OK${NC}\n"
 else
-    echo -e "${YELLOW}Not found${NC}"
+    printf "${YELLOW}Not found${NC}\n"
 fi
 
 # 6. Remove ~/.zeude directory (last, as we need managed-*.json files above)
 echo -n "Removing Zeude directory... "
 if [ -d "$ZEUDE_DIR" ]; then
     rm -rf "$ZEUDE_DIR"
-    echo -e "${GREEN}OK${NC}"
+    printf "${GREEN}OK${NC}\n"
 else
-    echo -e "${YELLOW}Not found${NC}"
+    printf "${YELLOW}Not found${NC}\n"
 fi
 
 # Remove empty hook directories
@@ -184,15 +184,15 @@ fi
 
 # Summary
 echo ""
-echo -e "${GREEN}Uninstall complete!${NC}"
+printf "${GREEN}Uninstall complete!${NC}\n"
 echo "======================================"
 echo ""
 echo "Zeude has been removed from your system."
 echo "The original claude command is now restored."
 echo ""
-echo -e "${YELLOW}Next steps:${NC}"
-echo "  1. Restart your shell or run: ${BLUE}source ~/.zshrc${NC}"
-echo "  2. Run '${BLUE}claude${NC}' to use the original Claude CLI"
+printf "${YELLOW}Next steps:${NC}\n"
+printf "  1. Restart your shell or run: ${BLUE}source ~/.zshrc${NC}\n"
+printf "  2. Run '${BLUE}claude${NC}' to use the original Claude CLI\n"
 echo ""
 echo "To reinstall Zeude later:"
-echo "  ${BLUE}curl -fsSL https://cc.zep.works/releases/install.sh | ZEUDE_AGENT_KEY=zd_xxx bash${NC}"
+printf "  ${BLUE}curl -fsSL https://cc.zep.works/releases/install.sh | ZEUDE_AGENT_KEY=zd_xxx bash${NC}\n"
