@@ -176,7 +176,7 @@ export async function GET(req: Request) {
         cost: Math.round((parseFloat(row.cost) || 0) * 100) / 100,
       }))
 
-      // Collect user_ids that need email lookup from Supabase
+      // Collect user_ids that need email lookup
       const userIdsNeedingLookup = new Set<string>()
       for (const row of userData) {
         if (!row.user_email && row.user_id) {
@@ -184,18 +184,46 @@ export async function GET(req: Request) {
         }
       }
 
-      // Lookup emails from Supabase for users without email in ClickHouse
+      // Lookup emails from claude_code_logs (includes zeude.user.email for Bedrock users)
       const userIdToEmail = new Map<string, string>()
       if (userIdsNeedingLookup.size > 0) {
-        const supabase = createServerClient()
-        const { data: users } = await supabase
-          .from('zeude_users')
-          .select('id, email')
-          .in('id', Array.from(userIdsNeedingLookup))
+        const userIdList = Array.from(userIdsNeedingLookup).map(id => `'${id}'`).join(',')
+        const emailLookupResult = await clickhouse.query({
+          query: `
+            SELECT DISTINCT
+              LogAttributes['user.id'] as user_id,
+              LogAttributes['user.email'] as user_email,
+              ResourceAttributes['zeude.user.email'] as zeude_user_email
+            FROM claude_code_logs
+            WHERE LogAttributes['user.id'] IN (${userIdList})
+          `,
+          format: 'JSONEachRow',
+        })
+        const emailData = await emailLookupResult.json() as { user_id: string; user_email: string; zeude_user_email: string }[]
+        for (const row of emailData) {
+          // Priority: user.email > zeude.user.email
+          if (row.user_email && !userIdToEmail.has(row.user_id)) {
+            userIdToEmail.set(row.user_id, row.user_email)
+          } else if (row.zeude_user_email && !userIdToEmail.has(row.user_id)) {
+            userIdToEmail.set(row.user_id, row.zeude_user_email)
+          }
+        }
 
-        if (users) {
-          for (const user of users) {
-            userIdToEmail.set(user.id, user.email)
+        // Fallback to Supabase for users still without email
+        const stillNeedingLookup = Array.from(userIdsNeedingLookup).filter(id => !userIdToEmail.has(id))
+        if (stillNeedingLookup.length > 0) {
+          const supabase = createServerClient()
+          const { data: users } = await supabase
+            .from('zeude_users')
+            .select('id, email')
+            .in('id', stillNeedingLookup)
+
+          if (users) {
+            for (const user of users) {
+              if (!userIdToEmail.has(user.id)) {
+                userIdToEmail.set(user.id, user.email)
+              }
+            }
           }
         }
       }
