@@ -163,6 +163,21 @@ To check the current version:
 zeude doctor
 ```
 
+## Uninstall
+
+To completely remove Zeude from your system:
+
+```bash
+curl -fsSL https://cc.zep.works/releases/uninstall.sh | bash
+```
+
+This will:
+- Remove the Zeude shim binary (`~/.zeude/`)
+- Remove Zeude-installed hooks (`~/.claude/hooks/`)
+- Clean up MCP server configurations (`~/.claude.json`)
+- Remove the `/zeude` skill
+- Remove PATH configuration from shell rc files
+
 ## Troubleshooting
 
 ### Hooks not working

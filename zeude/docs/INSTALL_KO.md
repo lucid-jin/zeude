@@ -180,6 +180,21 @@ CLI 바이너리는 24시간마다 자동으로 업데이트를 확인하고 새
 zeude doctor
 ```
 
+## 제거 (Uninstall)
+
+Zeude를 완전히 제거하려면:
+
+```bash
+curl -fsSL https://cc.zep.works/releases/uninstall.sh | bash
+```
+
+이 스크립트는 다음을 제거합니다:
+- Zeude 심 바이너리 (`~/.zeude/`)
+- Zeude가 설치한 훅 (`~/.claude/hooks/`)
+- MCP 서버 설정 (`~/.claude.json`)
+- `/zeude` 스킬
+- 셸 rc 파일의 PATH 설정
+
 ## 문제 해결
 
 ### 훅이 작동하지 않음
