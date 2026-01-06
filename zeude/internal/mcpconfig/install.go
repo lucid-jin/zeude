@@ -276,3 +276,58 @@ func ReportInstallStatus(agentKey string, status []InstallStatus) error {
 	logDebug("reported install status for %d servers", len(status))
 	return nil
 }
+
+// HookInstallStatus represents the installation status of a hook.
+type HookInstallStatus struct {
+	HookID    string `json:"hookId"`
+	Installed bool   `json:"installed"`
+	Version   string `json:"version,omitempty"`
+}
+
+// HookInstallStatusReport is the payload sent to the dashboard for hooks.
+type HookInstallStatusReport struct {
+	HookInstallStatus []HookInstallStatus `json:"hookInstallStatus"`
+}
+
+// ReportHookInstallStatus sends hook installation status to the dashboard.
+func ReportHookInstallStatus(agentKey string, status []HookInstallStatus) error {
+	if len(status) == 0 {
+		return nil
+	}
+
+	report := HookInstallStatusReport{
+		HookInstallStatus: status,
+	}
+
+	data, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("failed to marshal hook install status: %w", err)
+	}
+
+	url := fmt.Sprintf("%s/api/status/_", getDashboardURL())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "zeude-cli/1.0")
+	req.Header.Set("Authorization", "Bearer "+agentKey)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send hook status: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("hook status report failed: %d", resp.StatusCode)
+	}
+
+	logDebug("reported install status for %d hooks", len(status))
+	return nil
+}

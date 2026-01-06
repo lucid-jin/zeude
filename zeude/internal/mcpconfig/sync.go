@@ -806,15 +806,19 @@ func writeClaudeSettings(settings map[string]interface{}) error {
 // installHooks installs hooks to ~/.claude/hooks/{event}/ and registers in settings.json.
 // Injects environment variables from user config into hook scripts.
 // Also tracks and removes deleted hooks.
-func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) error {
+// Returns list of installed hook IDs for status reporting.
+func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) ([]string, error) {
 	hooksDir, err := getClaudeHooksDir()
 	if err != nil {
-		return fmt.Errorf("failed to get hooks dir: %w", err)
+		return nil, fmt.Errorf("failed to get hooks dir: %w", err)
 	}
 
 	// Load previously managed hooks
 	oldManagedHooks := loadManagedHooks()
 	newManagedHooks := make([]string, 0, len(hooks))
+
+	// Track successfully installed hook IDs for status reporting
+	installedHookIDs := make([]string, 0, len(hooks))
 
 	// Track installed hooks for settings.json registration
 	installedHooks := make(map[string][]string) // event -> []scriptPaths
@@ -942,6 +946,9 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 		// Track for managed hooks
 		newManagedHooks = append(newManagedHooks, hookPath)
 
+		// Track hook ID for status reporting
+		installedHookIDs = append(installedHookIDs, hook.ID)
+
 		installedCount++
 		logDebug("installed hook: %s -> %s", hook.Name, hookPath)
 	}
@@ -979,7 +986,7 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 	}
 
 	logDebug("installed %d/%d hooks", installedCount, len(hooks))
-	return nil
+	return installedHookIDs, nil
 }
 
 // registerHooksInSettings adds Zeude hooks to ~/.claude/settings.json and removes deleted hooks.
@@ -1081,15 +1088,24 @@ func registerHooksInSettings(installedHooks map[string][]string, deletedHooks []
 	return nil
 }
 
+// SyncResult contains user information from the sync process.
+// Used to inject user attributes into OTEL telemetry.
+type SyncResult struct {
+	UserEmail string
+	Team      string
+	Success   bool
+}
+
 // Sync fetches and merges MCP configuration.
+// Returns SyncResult with user info for OTEL injection.
 // [FIX #1] Always call merge even with empty server list.
 // [FIX #8] Use errors.As for error type checking.
 // [FIX #14] Use WaitGroup to ensure goroutine completes before exit.
-func Sync() {
+func Sync() SyncResult {
 	agentKey := getAgentKey()
 	if agentKey == "" {
 		logDebug("no agent key configured, skipping sync")
-		return
+		return SyncResult{}
 	}
 
 	config, err := fetchConfig(agentKey)
@@ -1099,7 +1115,7 @@ func Sync() {
 		if errors.As(err, &authErr) {
 			logError("access revoked (HTTP %d), clearing cache", authErr.StatusCode)
 			clearCache()
-			return
+			return SyncResult{}
 		}
 
 		// Network error - try cached config
@@ -1107,13 +1123,20 @@ func Sync() {
 		config = loadCachedConfig()
 		if config == nil {
 			logDebug("no valid cache, skipping sync")
-			return
+			return SyncResult{}
 		}
 		logDebug("using cached config")
 	} else {
 		if err := saveCachedConfig(config); err != nil {
 			logError("failed to save cache: %v", err)
 		}
+	}
+
+	// Build result with user info for OTEL injection
+	result := SyncResult{
+		UserEmail: config.UserEmail,
+		Team:      config.Team,
+		Success:   true,
 	}
 
 	// [FIX #1] ALWAYS call merge, even with empty server list
@@ -1124,7 +1147,7 @@ func Sync() {
 
 	if err := mergeClaudeConfig(config.MCPServers); err != nil {
 		logError("merge failed: %v", err)
-		return
+		return result // Still return user info even if merge fails
 	}
 
 	// Install hooks to ~/.claude/hooks/{event}/
@@ -1133,12 +1156,27 @@ func Sync() {
 		config.Hooks = []Hook{}
 	}
 	dashboardURL := getDashboardURL()
-	if err := installHooks(config.Hooks, agentKey, dashboardURL, config.UserEmail, config.Team); err != nil {
+	installedHookIDs, err := installHooks(config.Hooks, agentKey, dashboardURL, config.UserEmail, config.Team)
+	if err != nil {
 		logError("hook install failed: %v", err)
 		// Non-fatal: continue with sync
 	}
 
 	logDebug("sync complete: %d servers, %d hooks", len(config.MCPServers), len(config.Hooks))
+
+	// Report hook install status
+	if len(installedHookIDs) > 0 {
+		hookStatus := make([]HookInstallStatus, 0, len(installedHookIDs))
+		for _, hookID := range installedHookIDs {
+			hookStatus = append(hookStatus, HookInstallStatus{
+				HookID:    hookID,
+				Installed: true,
+			})
+		}
+		if err := ReportHookInstallStatus(agentKey, hookStatus); err != nil {
+			logDebug("failed to report hook install status: %v", err)
+		}
+	}
 
 	// Check and report installation status
 	// [FIX #14] Use WaitGroup to ensure this completes before process exits
@@ -1168,4 +1206,6 @@ func Sync() {
 			logDebug("install status reporting timed out")
 		}
 	}
+
+	return result
 }

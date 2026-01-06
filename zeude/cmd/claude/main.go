@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 
 	"github.com/zeude/zeude/internal/autoupdate"
@@ -26,10 +27,11 @@ func main() {
 	}
 
 	// 3. Sync MCP configuration from dashboard (fail-open)
-	mcpconfig.Sync()
+	// Returns user info for OTEL injection (helps Bedrock users who don't have email in telemetry)
+	syncResult := mcpconfig.Sync()
 
 	// 4. Inject telemetry environment variables (only if not already set)
-	injectTelemetryEnv()
+	injectTelemetryEnv(syncResult)
 
 	// 5. Exec real claude (replaces this process - no PTY needed!)
 	// This is fail-open: if syscall.Exec fails, we exit with error
@@ -43,7 +45,9 @@ func main() {
 
 // injectTelemetryEnv sets OTel environment variables for Claude's native telemetry.
 // Uses fail-open principle: only sets vars if not already configured.
-func injectTelemetryEnv() {
+// Also injects Zeude user info as OTEL resource attributes for Bedrock users
+// who don't have email in their native telemetry.
+func injectTelemetryEnv(syncResult mcpconfig.SyncResult) {
 	// Enable Claude Code telemetry
 	setEnvIfEmpty("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
 
@@ -57,6 +61,32 @@ func injectTelemetryEnv() {
 	setEnvIfEmpty("OTEL_METRICS_EXPORTER", "otlp")
 	setEnvIfEmpty("OTEL_LOGS_EXPORTER", "otlp")
 	setEnvIfEmpty("OTEL_TRACES_EXPORTER", "otlp")
+
+	// Inject Zeude user info as OTEL resource attributes
+	// This helps identify Bedrock users who don't have email in native telemetry
+	if syncResult.UserEmail != "" {
+		injectResourceAttribute("zeude.user.email", syncResult.UserEmail)
+	}
+	if syncResult.Team != "" {
+		injectResourceAttribute("zeude.team", syncResult.Team)
+	}
+}
+
+// injectResourceAttribute adds a key-value pair to OTEL_RESOURCE_ATTRIBUTES.
+// Appends to existing attributes if present, otherwise creates new.
+func injectResourceAttribute(key, value string) {
+	// Escape special characters in value (commas and equals signs)
+	escapedValue := strings.ReplaceAll(value, "=", "%3D")
+	escapedValue = strings.ReplaceAll(escapedValue, ",", "%2C")
+
+	attr := key + "=" + escapedValue
+
+	existing := os.Getenv("OTEL_RESOURCE_ATTRIBUTES")
+	if existing == "" {
+		os.Setenv("OTEL_RESOURCE_ATTRIBUTES", attr)
+	} else {
+		os.Setenv("OTEL_RESOURCE_ATTRIBUTES", existing+","+attr)
+	}
 }
 
 // setEnvIfEmpty sets an environment variable only if it's not already set.

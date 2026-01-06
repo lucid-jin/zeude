@@ -59,6 +59,14 @@ export interface DailyStats {
 
 // Query helpers
 // Note: OTel schema uses Timestamp (capital), LogAttributes map with dot notation (user.email, session.id)
+// For Bedrock users, email comes from ResourceAttributes['zeude.user.email'] instead of LogAttributes['user.email']
+
+// Helper to build email matching condition (supports both Anthropic and Bedrock users)
+const EMAIL_MATCH_CONDITION = `(
+  LogAttributes['user.email'] = {userEmail:String}
+  OR (LogAttributes['user.email'] = '' AND ResourceAttributes['zeude.user.email'] = {userEmail:String})
+)`
+
 async function _getSessionsToday(userEmail: string): Promise<SessionSummary[]> {
   const result = await clickhouse.query({
     query: `
@@ -71,7 +79,7 @@ async function _getSessionsToday(userEmail: string): Promise<SessionSummary[]> {
         sum(toInt64OrZero(LogAttributes['input_tokens'])) as input_tokens,
         sum(toInt64OrZero(LogAttributes['output_tokens'])) as output_tokens
       FROM claude_code_logs
-      WHERE LogAttributes['user.email'] = {userEmail:String}
+      WHERE ${EMAIL_MATCH_CONDITION}
         AND Timestamp >= today()
       GROUP BY session_id
       HAVING session_id != ''
@@ -100,7 +108,7 @@ async function _getDailyStats(userEmail: string, days: number = 30): Promise<Dai
         sum(toInt64OrZero(LogAttributes['input_tokens'])) as input_tokens,
         sum(toInt64OrZero(LogAttributes['output_tokens'])) as output_tokens
       FROM claude_code_logs
-      WHERE LogAttributes['user.email'] = {userEmail:String}
+      WHERE ${EMAIL_MATCH_CONDITION}
         AND Timestamp >= today() - {days:Int32}
       GROUP BY date
       ORDER BY date DESC
@@ -141,7 +149,7 @@ async function _getOverviewStats(userEmail: string): Promise<OverviewStats> {
         sum(toInt64OrZero(LogAttributes['input_tokens'])) as total_input_tokens,
         sum(toInt64OrZero(LogAttributes['output_tokens'])) as total_output_tokens
       FROM claude_code_logs
-      WHERE LogAttributes['user.email'] = {userEmail:String}
+      WHERE ${EMAIL_MATCH_CONDITION}
         AND Timestamp >= today()
     `,
     query_params: { userEmail },
@@ -169,7 +177,7 @@ export async function getSessionDetails(userEmail: string, sessionId: string) {
         Body as event_name,
         LogAttributes as attributes
       FROM claude_code_logs
-      WHERE LogAttributes['user.email'] = {userEmail:String}
+      WHERE ${EMAIL_MATCH_CONDITION}
         AND LogAttributes['session.id'] = {sessionId:String}
       ORDER BY Timestamp ASC
     `,
