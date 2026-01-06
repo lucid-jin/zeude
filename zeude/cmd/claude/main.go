@@ -13,7 +13,6 @@ import (
 	"github.com/zeude/zeude/internal/config"
 	"github.com/zeude/zeude/internal/mcpconfig"
 	"github.com/zeude/zeude/internal/resolver"
-	"golang.org/x/term"
 )
 
 // ANSI color codes
@@ -64,9 +63,13 @@ func main() {
 // isInteractive checks if we're running in an interactive terminal
 // Returns false if stdin is not a terminal or if -p/--print flag is used
 func isInteractive() bool {
-	// Check if stdin is a terminal
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	// Check if stdin is a terminal (character device)
+	stat, err := os.Stdin.Stat()
+	if err != nil {
 		return false
+	}
+	if (stat.Mode() & os.ModeCharDevice) == 0 {
+		return false // stdin is a pipe or file
 	}
 
 	// Check for -p or --print flags (non-interactive mode)
