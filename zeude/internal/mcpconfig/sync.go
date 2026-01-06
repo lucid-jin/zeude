@@ -859,10 +859,15 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 		case "python":
 			// Python: use os.environ with single-quoted strings
 			scriptBuilder.WriteString("import os\n")
+			scriptBuilder.WriteString("import sys\n")
 			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_API_URL'] = '%s'\n", escapePythonValue(dashboardURL)))
 			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_AGENT_KEY'] = '%s'\n", escapePythonValue(agentKey)))
 			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_USER_EMAIL'] = '%s'\n", escapePythonValue(userEmail)))
 			scriptBuilder.WriteString(fmt.Sprintf("os.environ['ZEUDE_TEAM'] = '%s'\n", escapePythonValue(team)))
+			// Check if agent key is set (exit code 2 = blocking exit for Claude Code hooks)
+			scriptBuilder.WriteString("if not os.environ.get('ZEUDE_AGENT_KEY'):\n")
+			scriptBuilder.WriteString("    print('Error: ZEUDE_AGENT_KEY is not configured. Please run zeude setup.', file=sys.stderr)\n")
+			scriptBuilder.WriteString("    sys.exit(2)\n")
 
 			// Add any additional env vars from hook config
 			for key, value := range hook.Env {
@@ -884,6 +889,11 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_AGENT_KEY = '%s';\n", escapeJSValue(agentKey)))
 			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_USER_EMAIL = '%s';\n", escapeJSValue(userEmail)))
 			scriptBuilder.WriteString(fmt.Sprintf("process.env.ZEUDE_TEAM = '%s';\n", escapeJSValue(team)))
+			// Check if agent key is set (exit code 2 = blocking exit for Claude Code hooks)
+			scriptBuilder.WriteString("if (!process.env.ZEUDE_AGENT_KEY) {\n")
+			scriptBuilder.WriteString("  console.error('Error: ZEUDE_AGENT_KEY is not configured. Please run zeude setup.');\n")
+			scriptBuilder.WriteString("  process.exit(2);\n")
+			scriptBuilder.WriteString("}\n")
 
 			// Add any additional env vars from hook config
 			for key, value := range hook.Env {
@@ -905,6 +915,11 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_AGENT_KEY=\"%s\"\n", escapeShellValue(agentKey)))
 			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_USER_EMAIL=\"%s\"\n", escapeShellValue(userEmail)))
 			scriptBuilder.WriteString(fmt.Sprintf("export ZEUDE_TEAM=\"%s\"\n", escapeShellValue(team)))
+			// Check if agent key is set (exit code 2 = blocking exit for Claude Code hooks)
+			scriptBuilder.WriteString("if [ -z \"$ZEUDE_AGENT_KEY\" ]; then\n")
+			scriptBuilder.WriteString("  echo \"Error: ZEUDE_AGENT_KEY is not configured. Please run zeude setup.\" >&2\n")
+			scriptBuilder.WriteString("  exit 2\n")
+			scriptBuilder.WriteString("fi\n")
 
 			// Add any additional env vars from hook config
 			for key, value := range hook.Env {
@@ -1099,6 +1114,7 @@ type SyncResult struct {
 	ServerCount int
 	HookCount   int
 	FromCache   bool
+	NoAgentKey  bool // True when agent key is not configured
 }
 
 // Sync fetches and merges MCP configuration.
@@ -1110,7 +1126,7 @@ func Sync() SyncResult {
 	agentKey := getAgentKey()
 	if agentKey == "" {
 		logDebug("no agent key configured, skipping sync")
-		return SyncResult{}
+		return SyncResult{NoAgentKey: true}
 	}
 
 	fromCache := false

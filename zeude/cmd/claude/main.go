@@ -21,6 +21,7 @@ const (
 	colorBlue   = "\033[1;34m"
 	colorGreen  = "\033[1;32m"
 	colorYellow = "\033[1;33m"
+	colorRed    = "\033[1;31m"
 	colorGray   = "\033[0;90m"
 )
 
@@ -124,6 +125,12 @@ func showStartupBanner(syncResult mcpconfig.SyncResult) {
 	}
 
 	fmt.Fprintf(os.Stderr, "\n")
+
+	// Show warning if agent key is not configured
+	if syncResult.NoAgentKey {
+		fmt.Fprintf(os.Stderr, "%s[zeude]%s %s⚠ Agent key not configured. Run: echo 'agent_key=YOUR_KEY' > ~/.zeude/credentials%s\n",
+			colorBlue, colorReset, colorYellow, colorReset)
+	}
 }
 
 // injectTelemetryEnv sets OTel environment variables for Claude's native telemetry.
