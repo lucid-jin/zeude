@@ -88,7 +88,7 @@ echo "⚠️  Zeude update available! (${CURRENT_VERSION} → ${REMOTE_VERSION})
 echo "" >&2
 echo "Please exit and restart claude to apply the update." >&2
 echo "" >&2
-exit 1',
+exit 2',
   'bash',
   true,
   '{}',
