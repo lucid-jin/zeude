@@ -26,7 +26,7 @@ echo "  - PATH configuration from shell rc files"
 echo ""
 
 # Confirm uninstall
-read -p "Are you sure you want to uninstall Zeude? (y/N) " -n 1 -r
+read -p "Are you sure you want to uninstall Zeude? (y/N) " -n 1 -r < /dev/tty
 echo ""
 if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     echo "Uninstall cancelled."
