@@ -39,17 +39,18 @@ export async function GET(req: Request) {
 
     try {
       // Run both queries in parallel - using MV for better performance
+      // Use COALESCE to fallback to user_id when user_email is empty (e.g., Bedrock users)
       const [tokenResult, efficiencyResult] = await Promise.all([
         // Top 10 by total tokens used
         clickhouse.query({
           query: `
             SELECT
-              user_email,
+              if(user_email != '', user_email, user_id) as user_identifier,
               sum(input_tokens + output_tokens + cache_read_tokens) as total_tokens
             FROM token_usage_hourly
             WHERE hour >= now() - INTERVAL ${days} DAY
-              AND user_email != ''
-            GROUP BY user_email
+              AND (user_email != '' OR user_id != '')
+            GROUP BY user_identifier
             ORDER BY total_tokens DESC
             LIMIT 10
           `,
@@ -60,16 +61,16 @@ export async function GET(req: Request) {
         clickhouse.query({
           query: `
             SELECT
-              user_email,
+              if(user_email != '', user_email, user_id) as user_identifier,
               sum(cache_read_tokens) as total_cache_read,
               sum(input_tokens) as total_input,
               sum(request_count) as total_requests,
               sum(cache_read_tokens) / (sum(input_tokens) + sum(cache_read_tokens)) as cache_hit_rate
             FROM token_usage_hourly
             WHERE hour >= now() - INTERVAL ${days} DAY
-              AND user_email != ''
+              AND (user_email != '' OR user_id != '')
               AND input_tokens + cache_read_tokens > 0
-            GROUP BY user_email
+            GROUP BY user_identifier
             HAVING total_requests >= 10
             ORDER BY cache_hit_rate DESC
             LIMIT 10
@@ -83,15 +84,15 @@ export async function GET(req: Request) {
         efficiencyResult.json(),
       ])
 
-      const tokenData = tokenDataRaw as { user_email: string; total_tokens: string }[]
-      const efficiencyData = efficiencyDataRaw as { user_email: string; cache_hit_rate: number; request_count: string }[]
+      const tokenData = tokenDataRaw as { user_identifier: string; total_tokens: string }[]
+      const efficiencyData = efficiencyDataRaw as { user_identifier: string; cache_hit_rate: number; request_count: string }[]
 
       // Format token leaderboard
       const topTokenUsers: LeaderboardUser[] = tokenData.map((row, index) => {
         const tokens = parseInt(row.total_tokens) || 0
         return {
           rank: index + 1,
-          userName: row.user_email || 'Unknown',
+          userName: row.user_identifier || 'Unknown',
           value: tokens,
           formattedValue: formatTokens(tokens),
         }
@@ -102,7 +103,7 @@ export async function GET(req: Request) {
         const rate = row.cache_hit_rate || 0
         return {
           rank: index + 1,
-          userName: row.user_email || 'Unknown',
+          userName: row.user_identifier || 'Unknown',
           value: rate,
           formattedValue: `${Math.round(rate * 100)}%`,
         }
