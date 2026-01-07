@@ -125,30 +125,32 @@ export async function GET() {
       }
 
       // Lookup zeude.user.id and missing emails from claude_code_logs
+      // Use GROUP BY with argMax to get deterministic 1:1 mapping per user_id
       if (userIds.length > 0) {
         const userIdList = userIds.map(id => `'${id}'`).join(',')
         const lookupResult = await clickhouse.query({
           query: `
-            SELECT DISTINCT
+            SELECT
               LogAttributes['user.id'] as user_id,
-              LogAttributes['user.email'] as user_email,
-              ResourceAttributes['zeude.user.id'] as zeude_user_id,
-              ResourceAttributes['zeude.user.email'] as zeude_user_email
+              argMax(LogAttributes['user.email'], Timestamp) as user_email,
+              argMax(ResourceAttributes['zeude.user.id'], Timestamp) as zeude_user_id,
+              argMax(ResourceAttributes['zeude.user.email'], Timestamp) as zeude_user_email
             FROM claude_code_logs
             WHERE LogAttributes['user.id'] IN (${userIdList})
+            GROUP BY user_id
           `,
           format: 'JSONEachRow',
         })
         const lookupData = await lookupResult.json() as { user_id: string; user_email: string; zeude_user_id: string; zeude_user_email: string }[]
         for (const row of lookupData) {
           // Map zeude.user.id for Supabase lookup
-          if (row.zeude_user_id && !userIdToZeudeId.has(row.user_id)) {
+          if (row.zeude_user_id) {
             userIdToZeudeId.set(row.user_id, row.zeude_user_id)
           }
           // Priority: user.email > zeude.user.email
-          if (row.user_email && !userIdToEmail.has(row.user_id)) {
+          if (row.user_email) {
             userIdToEmail.set(row.user_id, row.user_email)
-          } else if (row.zeude_user_email && !userIdToEmail.has(row.user_id)) {
+          } else if (row.zeude_user_email) {
             userIdToEmail.set(row.user_id, row.zeude_user_email)
           }
         }
