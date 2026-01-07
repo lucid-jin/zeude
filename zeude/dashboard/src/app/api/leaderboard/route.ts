@@ -381,7 +381,30 @@ export async function GET(req: Request) {
         updatedAt: new Date().toISOString(),
       }
 
-      return Response.json(response)
+      // DEBUG: Add debug info to response (remove in production)
+      const debugResponse = {
+        ...response,
+        _debug: {
+          mappingStats: {
+            allUserIds: allUserIds.size,
+            userIdToZeudeId: userIdToZeudeId.size,
+            userIdToEmail: userIdToEmail.size,
+            userIdToName: userIdToName.size,
+            allZeudeIds: allZeudeIds.size,
+            allEmails: allEmails.size,
+          },
+          top3EfficiencyRaw: efficiencyWithScores.slice(0, 3).map(r => ({
+            user_id: r.user_id,
+            user_email: r.user_email,
+            hasNameMapping: userIdToName.has(r.user_id),
+            mappedName: userIdToName.get(r.user_id),
+            hasZeudeId: userIdToZeudeId.has(r.user_id),
+            zeudeId: userIdToZeudeId.get(r.user_id),
+          })),
+        },
+      }
+
+      return Response.json(debugResponse)
     } catch (chError) {
       console.error('ClickHouse query error:', chError)
       return Response.json({ error: 'Query failed' }, { status: 503 })
