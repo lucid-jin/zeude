@@ -17,8 +17,8 @@ export default async function OverviewPage() {
 
   try {
     const results = await Promise.all([
-      getSessionsToday(user.email),
-      getOverviewStats(user.email),
+      getSessionsToday(user.email, user.id),
+      getOverviewStats(user.email, user.id),
     ])
     sessions = results[0]
     todayStats = results[1]

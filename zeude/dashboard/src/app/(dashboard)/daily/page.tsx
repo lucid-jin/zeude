@@ -11,7 +11,7 @@ export default async function DailyPage() {
   let stats: Awaited<ReturnType<typeof getDailyStats>> = []
 
   try {
-    stats = await getDailyStats(user.email, 30)
+    stats = await getDailyStats(user.email, user.id, 30)
   } catch (error) {
     console.error('Failed to fetch daily stats:', error)
   }

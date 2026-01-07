@@ -34,7 +34,7 @@ export default async function SessionsPage() {
   let sessions: Awaited<ReturnType<typeof getSessionsToday>> = []
 
   try {
-    sessions = await getSessionsToday(user.email)
+    sessions = await getSessionsToday(user.email, user.id)
   } catch (error) {
     console.error('Failed to fetch sessions:', error)
   }
