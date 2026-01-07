@@ -74,8 +74,8 @@ export async function GET() {
       const result = await clickhouse.query({
         query: `
           SELECT
-            t.user_id,
-            t.user_email,
+            t.user_id as user_id,
+            t.user_email as user_email,
             t.output_tokens,
             t.cost_usd,
             t.request_count,

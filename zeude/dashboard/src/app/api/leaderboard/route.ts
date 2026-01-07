@@ -77,8 +77,8 @@ export async function GET(req: Request) {
         clickhouse.query({
           query: `
             SELECT
-              t.user_id,
-              t.user_email,
+              t.user_id as user_id,
+              t.user_email as user_email,
               t.output_tokens,
               t.cost_usd,
               coalesce(r.avg_retry_density, 0.10) as retry_density,
@@ -282,21 +282,6 @@ export async function GET(req: Request) {
         }
       }
 
-      // DEBUG: Log mapping stats
-      console.log('[Leaderboard Debug]', {
-        allUserIds: allUserIds.size,
-        userIdToZeudeId: userIdToZeudeId.size,
-        userIdToEmail: userIdToEmail.size,
-        userIdToName: userIdToName.size,
-        allZeudeIds: allZeudeIds.size,
-        allEmails: allEmails.size,
-        efficiencyDataCount: efficiencyData.length,
-        tokenDataCount: tokenData.length,
-        // Sample mappings
-        sampleUserIdToName: Array.from(userIdToName.entries()).slice(0, 5),
-        sampleEfficiencyData: efficiencyData.slice(0, 3).map(r => ({ user_id: r.user_id.slice(0, 8), user_email: r.user_email })),
-      })
-
       // Helper to get display name: prefer name, then email, then user_id
       const getDisplayName = (userId: string, chEmail: string): string => {
         // First try name from Supabase
@@ -336,17 +321,6 @@ export async function GET(req: Request) {
       // Sort by efficiency score descending and take top 10
       efficiencyWithScores.sort((a, b) => b.efficiencyScore - a.efficiencyScore)
 
-      // DEBUG: Log top 10 efficiency users before name lookup
-      console.log('[Leaderboard Debug] Top 10 efficiency users:',
-        efficiencyWithScores.slice(0, 10).map(r => ({
-          user_id: r.user_id.slice(0, 8),
-          user_email: r.user_email,
-          score: r.efficiencyScore,
-          hasNameMapping: userIdToName.has(r.user_id),
-          mappedName: userIdToName.get(r.user_id),
-        }))
-      )
-
       const topEfficiencyUsers: LeaderboardUser[] = efficiencyWithScores.slice(0, 10).map((row, index) => ({
         rank: index + 1,
         userName: getDisplayName(row.user_id, row.user_email),
@@ -381,30 +355,7 @@ export async function GET(req: Request) {
         updatedAt: new Date().toISOString(),
       }
 
-      // DEBUG: Add debug info to response (remove in production)
-      const debugResponse = {
-        ...response,
-        _debug: {
-          mappingStats: {
-            allUserIds: allUserIds.size,
-            userIdToZeudeId: userIdToZeudeId.size,
-            userIdToEmail: userIdToEmail.size,
-            userIdToName: userIdToName.size,
-            allZeudeIds: allZeudeIds.size,
-            allEmails: allEmails.size,
-          },
-          top3EfficiencyRaw: efficiencyWithScores.slice(0, 3).map(r => ({
-            user_id: r.user_id,
-            user_email: r.user_email,
-            hasNameMapping: userIdToName.has(r.user_id),
-            mappedName: userIdToName.get(r.user_id),
-            hasZeudeId: userIdToZeudeId.has(r.user_id),
-            zeudeId: userIdToZeudeId.get(r.user_id),
-          })),
-        },
-      }
-
-      return Response.json(debugResponse)
+      return Response.json(response)
     } catch (chError) {
       console.error('ClickHouse query error:', chError)
       return Response.json({ error: 'Query failed' }, { status: 503 })
