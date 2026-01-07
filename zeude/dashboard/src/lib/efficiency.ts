@@ -34,10 +34,12 @@ export interface EfficiencyScoreResult {
 /**
  * Calculate composite efficiency score from metrics
  *
- * Components (33% each):
- * - Work Quality: 1 - retry_density (lower retries = better)
- * - Context Efficiency: 1 / growth_rate (less context explosion = better)
- * - Cost Efficiency: output_tokens / cost_usd (more output per dollar = better)
+ * Components (weighted):
+ * - Work Quality (15%): 1 - retry_density (lower retries = better)
+ *   Note: Reduced weight because current retry detection heuristic is unreliable
+ *   (catches normal multi-turn interactions, not just actual retries)
+ * - Context Efficiency (42.5%): 1 / growth_rate (less context explosion = better)
+ * - Cost Efficiency (42.5%): output_tokens / cost_usd (more output per dollar = better)
  *
  * @param metrics - The efficiency metrics to calculate from
  * @returns Object containing the composite score and individual components
@@ -45,13 +47,14 @@ export interface EfficiencyScoreResult {
 export function calculateEfficiencyScore(metrics: EfficiencyMetrics): EfficiencyScoreResult {
   const { retryDensity, growthRate, outputTokens, costUsd } = metrics
 
-  // 1. Work Quality (33%): 1 - retry_density (capped at 0 minimum)
+  // 1. Work Quality (15%): 1 - retry_density (capped at 0 minimum)
+  // Reduced weight: current heuristic conflates retries with normal multi-turn work
   const workQuality = Math.max(0, 1 - retryDensity)
 
-  // 2. Context Efficiency (33%): 1 / growth_rate (capped at 1 max, growth_rate min 1)
+  // 2. Context Efficiency (42.5%): 1 / growth_rate (capped at 1 max, growth_rate min 1)
   const contextEfficiency = Math.min(1, 1 / Math.max(growthRate, 1))
 
-  // 3. Cost Efficiency (33%): output_tokens / cost_usd, normalized
+  // 3. Cost Efficiency (42.5%): output_tokens / cost_usd, normalized
   // If cost is 0 (free users), use neutral value of 0.5
   let costEfficiency: number
   if (costUsd <= 0) {
@@ -62,9 +65,9 @@ export function calculateEfficiencyScore(metrics: EfficiencyMetrics): Efficiency
   }
 
   // Calculate composite efficiency score (0-100)
-  // Equal weight: 33% each component
+  // Weights: Work Quality 15%, Context 42.5%, Cost 42.5%
   const efficiencyScore = Math.round(
-    (workQuality * 33.33) + (contextEfficiency * 33.33) + (costEfficiency * 33.34)
+    (workQuality * 15) + (contextEfficiency * 42.5) + (costEfficiency * 42.5)
   )
 
   return {
