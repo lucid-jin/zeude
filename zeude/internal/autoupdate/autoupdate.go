@@ -104,7 +104,7 @@ func Check() {
 }
 
 // CheckWithResult checks for updates and returns detailed result.
-// This is fail-open: any error is returned but execution continues.
+// Always checks on startup (no skip). This is fail-open: any error is returned but execution continues.
 func CheckWithResult() UpdateResult {
 	result := UpdateResult{}
 
@@ -116,18 +116,6 @@ func CheckWithResult() UpdateResult {
 		result.Skipped = true
 		return result
 	}
-
-	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
-	lastCheckFile := filepath.Join(configDir, "last_update_check")
-
-	// Check if we should skip (checked recently)
-	if shouldSkip(lastCheckFile) {
-		result.Skipped = true
-		return result
-	}
-
-	// Update last check time (do this first to avoid repeated checks on failure)
-	updateLastCheckTime(lastCheckFile)
 
 	// Check remote version
 	remoteVersion, err := fetchRemoteVersion()
