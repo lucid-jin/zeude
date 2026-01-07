@@ -1,5 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { getSession } from '@/lib/session'
+import { getClickHouseClient } from '@/lib/clickhouse'
 
 // UUID v4 validation regex
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -128,7 +129,7 @@ export async function PATCH(
   }
 }
 
-// DELETE: Soft delete user (set status to inactive)
+// DELETE: Hard delete user and all associated data
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -157,13 +158,55 @@ export async function DELETE(
 
     const supabase = createServerClient()
 
-    const { error } = await supabase
+    // 1. Get user info for ClickHouse deletion
+    const { data: user, error: fetchError } = await supabase
       .from('zeude_users')
-      .update({ status: 'inactive', updated_at: new Date().toISOString() })
+      .select('id, email')
+      .eq('id', id)
+      .single()
+
+    if (fetchError || !user) {
+      return Response.json({ error: 'User not found' }, { status: 404 })
+    }
+
+    // 2. Update skills created_by to NULL (before deleting user)
+    const { error: skillsError } = await supabase
+      .from('zeude_skills')
+      .update({ created_by: null })
+      .eq('created_by', id)
+
+    if (skillsError) {
+      console.error('Failed to update skills:', skillsError)
+      // Continue with deletion - skills update is not critical
+    }
+
+    // 3. Delete ClickHouse event/log data
+    const clickhouse = getClickHouseClient()
+    if (clickhouse) {
+      try {
+        await clickhouse.command({
+          query: `
+            ALTER TABLE claude_code_logs DELETE WHERE
+              LogAttributes['user.email'] = {userEmail:String}
+              OR ResourceAttributes['zeude.user.email'] = {userEmail:String}
+              OR ResourceAttributes['zeude.user.id'] = {userId:String}
+          `,
+          query_params: { userEmail: user.email, userId: user.id },
+        })
+      } catch (chError) {
+        console.error('Failed to delete ClickHouse data:', chError)
+        // Continue with deletion - CH data is not critical for user deletion
+      }
+    }
+
+    // 4. Delete user from Supabase (cascades to sessions, tokens, install_status)
+    const { error: deleteError } = await supabase
+      .from('zeude_users')
+      .delete()
       .eq('id', id)
 
-    if (error) {
-      console.error('Failed to delete user:', error)
+    if (deleteError) {
+      console.error('Failed to delete user:', deleteError)
       return Response.json({ error: 'Failed to delete user' }, { status: 500 })
     }
 

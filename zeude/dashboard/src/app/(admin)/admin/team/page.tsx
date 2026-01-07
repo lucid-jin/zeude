@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { UserPlus, Key, Settings, Search, Copy, Check } from 'lucide-react'
+import { UserPlus, Key, Settings, Search, Copy, Check, Trash2 } from 'lucide-react'
 import type { User, UserRole, UserStatus } from '@/lib/database.types'
 
 type UserWithoutKey = Omit<User, 'agent_key' | 'invited_by'>
@@ -60,6 +60,11 @@ export default function TeamPage() {
   const [newKey, setNewKey] = useState('')
   const [keyLoading, setKeyLoading] = useState(false)
   const [keyCopied, setKeyCopied] = useState(false)
+
+  // Delete dialog
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteUser, setDeleteUser] = useState<UserWithoutKey | null>(null)
+  const [deleteLoading, setDeleteLoading] = useState(false)
 
   const fetchUsers = useCallback(async () => {
     try {
@@ -177,6 +182,35 @@ export default function TeamPage() {
     setKeyOpen(true)
   }
 
+  function openDeleteDialog(user: UserWithoutKey) {
+    setDeleteUser(user)
+    setDeleteOpen(true)
+  }
+
+  async function handleDeleteUser() {
+    if (!deleteUser) return
+
+    setDeleteLoading(true)
+    try {
+      const res = await fetch(`/api/admin/users/${deleteUser.id}`, {
+        method: 'DELETE',
+      })
+
+      if (res.ok) {
+        setDeleteOpen(false)
+        setDeleteUser(null)
+        fetchUsers()
+      } else {
+        const data = await res.json()
+        console.error('Failed to delete user:', data.error)
+      }
+    } catch (error) {
+      console.error('Failed to delete user:', error)
+    } finally {
+      setDeleteLoading(false)
+    }
+  }
+
   function resetInviteDialog() {
     setInviteTeam('')
     setInviteRole('member')
@@ -284,6 +318,15 @@ export default function TeamPage() {
                           title="Manage key"
                         >
                           <Key className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          onClick={() => openDeleteDialog(user)}
+                          title="Delete user"
+                          className="text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
                     </TableCell>
@@ -450,6 +493,42 @@ export default function TeamPage() {
               </DialogFooter>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete User Dialog */}
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete User</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete {deleteUser?.name || deleteUser?.email}?
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg">
+              <p className="text-sm text-destructive font-medium">This action cannot be undone.</p>
+              <p className="text-sm text-muted-foreground mt-1">
+                This will permanently delete the user and all associated data including:
+              </p>
+              <ul className="text-sm text-muted-foreground mt-2 list-disc list-inside">
+                <li>User account and sessions</li>
+                <li>Agent key</li>
+                <li>ClickHouse analytics data</li>
+              </ul>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDeleteOpen(false)}>Cancel</Button>
+              <Button
+                variant="destructive"
+                onClick={handleDeleteUser}
+                disabled={deleteLoading}
+              >
+                {deleteLoading ? 'Deleting...' : 'Delete User'}
+              </Button>
+            </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
