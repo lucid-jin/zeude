@@ -112,6 +112,9 @@ func showStartupBanner(syncResult mcpconfig.SyncResult) {
 		if syncResult.HookCount > 0 {
 			statusParts = append(statusParts, fmt.Sprintf("%d hooks", syncResult.HookCount))
 		}
+		if syncResult.SkillCount > 0 {
+			statusParts = append(statusParts, fmt.Sprintf("%d skills", syncResult.SkillCount))
+		}
 		if syncResult.ServerCount > 0 {
 			statusParts = append(statusParts, fmt.Sprintf("%d servers", syncResult.ServerCount))
 		}

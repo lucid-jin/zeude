@@ -124,12 +124,22 @@ type Hook struct {
 	Env         map[string]string `json:"env,omitempty"`
 }
 
+// Skill represents a Claude Code slash command skill.
+type Skill struct {
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Description string `json:"description,omitempty"`
+	Content     string `json:"content"`
+}
+
 // ConfigResponse is the response from the config API.
 type ConfigResponse struct {
 	MCPServers    map[string]MCPServer `json:"mcpServers"`
+	Skills        []Skill              `json:"skills"`
 	Hooks         []Hook               `json:"hooks"`
 	ConfigVersion string               `json:"configVersion"`
 	ServerCount   int                  `json:"serverCount"`
+	SkillCount    int                  `json:"skillCount"`
 	HookCount     int                  `json:"hookCount"`
 	UserID        string               `json:"userId,omitempty"`    // Supabase UUID
 	UserEmail     string               `json:"userEmail,omitempty"`
@@ -1104,6 +1114,111 @@ func registerHooksInSettings(installedHooks map[string][]string, deletedHooks []
 	return nil
 }
 
+// installSkills installs skills to ~/.claude/commands/ as markdown files.
+// Returns error if installation fails.
+func installSkills(skills []Skill) error {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("failed to get home dir: %w", err)
+	}
+
+	commandsDir := filepath.Join(homeDir, ".claude", "commands")
+
+	// Create commands directory if needed
+	if err := os.MkdirAll(commandsDir, 0755); err != nil {
+		return fmt.Errorf("failed to create commands dir: %w", err)
+	}
+
+	// Load previously managed skills
+	managedSkillsFile := filepath.Join(homeDir, ".zeude", "managed_skills.json")
+	oldManagedSkills := loadManagedSkills(managedSkillsFile)
+	newManagedSkills := make([]string, 0, len(skills))
+
+	installedCount := 0
+
+	for _, skill := range skills {
+		// Skip if no slug or content
+		if skill.Slug == "" || skill.Content == "" {
+			logDebug("skipping skill with empty slug or content: %s", skill.Name)
+			continue
+		}
+
+		// Build skill file content with frontmatter
+		var content strings.Builder
+		content.WriteString("---\n")
+		content.WriteString(fmt.Sprintf("name: %s\n", skill.Name))
+		if skill.Description != "" {
+			content.WriteString(fmt.Sprintf("description: %s\n", skill.Description))
+		}
+		content.WriteString("---\n\n")
+		content.WriteString(skill.Content)
+
+		// Write skill file
+		filename := sanitizeFilename(skill.Slug) + ".md"
+		skillPath := filepath.Join(commandsDir, filename)
+
+		if err := writeFileAtomic(skillPath, []byte(content.String()), 0644); err != nil {
+			logError("failed to write skill %s: %v", skillPath, err)
+			continue
+		}
+
+		newManagedSkills = append(newManagedSkills, skillPath)
+		installedCount++
+		logDebug("installed skill: %s -> %s", skill.Name, skillPath)
+	}
+
+	// Remove skills that were previously managed but no longer exist
+	deletedCount := 0
+	for _, oldSkill := range oldManagedSkills {
+		if !contains(newManagedSkills, oldSkill) {
+			if err := os.Remove(oldSkill); err != nil {
+				if !os.IsNotExist(err) {
+					logError("failed to remove deleted skill %s: %v", oldSkill, err)
+				}
+			} else {
+				logDebug("removed deleted skill: %s", oldSkill)
+				deletedCount++
+			}
+		}
+	}
+
+	// Save new managed skills list
+	if err := saveManagedSkills(managedSkillsFile, newManagedSkills); err != nil {
+		logError("failed to save managed skills: %v", err)
+	}
+
+	if installedCount > 0 || deletedCount > 0 {
+		logDebug("skills: %d installed, %d deleted", installedCount, deletedCount)
+	}
+
+	return nil
+}
+
+// loadManagedSkills loads the list of managed skill paths.
+func loadManagedSkills(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+
+	var skills []string
+	if err := json.Unmarshal(data, &skills); err != nil {
+		return nil
+	}
+
+	return skills
+}
+
+// saveManagedSkills saves the list of managed skill paths.
+func saveManagedSkills(path string, skills []string) error {
+	data, err := json.Marshal(skills)
+	if err != nil {
+		return err
+	}
+
+	return writeFileAtomic(path, data, 0644)
+}
+
 // SyncResult contains user information from the sync process.
 // Used to inject user attributes into OTEL telemetry and display status.
 type SyncResult struct {
@@ -1112,6 +1227,7 @@ type SyncResult struct {
 	Team        string
 	Success     bool
 	ServerCount int
+	SkillCount  int
 	HookCount   int
 	FromCache   bool
 	NoAgentKey  bool // True when agent key is not configured
@@ -1162,6 +1278,7 @@ func Sync() SyncResult {
 		Team:        config.Team,
 		Success:     true,
 		ServerCount: len(config.MCPServers),
+		SkillCount:  len(config.Skills),
 		HookCount:   len(config.Hooks),
 		FromCache:   fromCache,
 	}
@@ -1189,7 +1306,17 @@ func Sync() SyncResult {
 		// Non-fatal: continue with sync
 	}
 
-	logDebug("sync complete: %d servers, %d hooks", len(config.MCPServers), len(config.Hooks))
+	// Install skills to ~/.claude/commands/
+	// Always call installSkills even with empty list to clean up deleted skills
+	if config.Skills == nil {
+		config.Skills = []Skill{}
+	}
+	if err := installSkills(config.Skills); err != nil {
+		logError("skill install failed: %v", err)
+		// Non-fatal: continue with sync
+	}
+
+	logDebug("sync complete: %d servers, %d hooks, %d skills", len(config.MCPServers), len(config.Hooks), len(config.Skills))
 
 	// Report hook install status
 	if len(installedHookIDs) > 0 {
