@@ -218,53 +218,63 @@ export async function GET(req: Request) {
 
       if (allZeudeIds.size > 0 || allEmails.size > 0) {
         const supabase = createServerClient()
+        const zeudeIdToName = new Map<string, string>()
+        const emailToName = new Map<string, string>()
 
-        // Build query conditions - emails need quotes for Supabase filter
-        const conditions: string[] = []
+        // Query by zeude_id (Supabase UUID)
         if (allZeudeIds.size > 0) {
-          conditions.push(`id.in.(${Array.from(allZeudeIds).join(',')})`)
+          const { data: usersByZeudeId } = await supabase
+            .from('zeude_users')
+            .select('id, name, email')
+            .in('id', Array.from(allZeudeIds))
+
+          if (usersByZeudeId) {
+            for (const user of usersByZeudeId) {
+              if (user.name) {
+                zeudeIdToName.set(user.id, user.name)
+                if (user.email) emailToName.set(user.email, user.name)
+              }
+            }
+          }
         }
+
+        // Query by email
         if (allEmails.size > 0) {
-          const quotedEmails = Array.from(allEmails).map(e => `"${e}"`).join(',')
-          conditions.push(`email.in.(${quotedEmails})`)
+          const { data: usersByEmail } = await supabase
+            .from('zeude_users')
+            .select('id, name, email')
+            .in('email', Array.from(allEmails))
+
+          if (usersByEmail) {
+            for (const user of usersByEmail) {
+              if (user.name) {
+                if (!zeudeIdToName.has(user.id)) zeudeIdToName.set(user.id, user.name)
+                if (user.email && !emailToName.has(user.email)) emailToName.set(user.email, user.name)
+              }
+            }
+          }
         }
 
-        // Query by both id and email to cover all cases
-        const { data: users } = await supabase
-          .from('zeude_users')
-          .select('id, name, email')
-          .or(conditions.join(','))
-
-        if (users) {
-          const zeudeIdToName = new Map<string, string>()
-          const emailToName = new Map<string, string>()
-          for (const user of users) {
-            if (user.name) {
-              zeudeIdToName.set(user.id, user.name)
-              if (user.email) emailToName.set(user.email, user.name)
-            }
+        // Map zeude_id -> name back to ClickHouse user_id
+        for (const [userId, zeudeId] of userIdToZeudeId) {
+          if (zeudeIdToName.has(zeudeId)) {
+            userIdToName.set(userId, zeudeIdToName.get(zeudeId)!)
           }
-          // Map zeude_id -> name back to ClickHouse user_id
-          for (const [userId, zeudeId] of userIdToZeudeId) {
-            if (zeudeIdToName.has(zeudeId)) {
-              userIdToName.set(userId, zeudeIdToName.get(zeudeId)!)
-            }
+        }
+        // Also map by email for users in tokenData/efficiencyData/skillUsersData
+        for (const row of tokenData) {
+          if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
+            userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
           }
-          // Also map by email for users in tokenData/efficiencyData/skillUsersData
-          for (const row of tokenData) {
-            if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
-              userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
-            }
+        }
+        for (const row of efficiencyData) {
+          if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
+            userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
           }
-          for (const row of efficiencyData) {
-            if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
-              userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
-            }
-          }
-          for (const row of skillUsersData) {
-            if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
-              userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
-            }
+        }
+        for (const row of skillUsersData) {
+          if (row.user_email && emailToName.has(row.user_email) && !userIdToName.has(row.user_id)) {
+            userIdToName.set(row.user_id, emailToName.get(row.user_email)!)
           }
         }
       }
