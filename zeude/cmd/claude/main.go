@@ -26,36 +26,91 @@ const (
 )
 
 func main() {
-	// Check if running interactively (show banner only in interactive mode)
+	// Check if running interactively (show progress only in interactive mode)
 	interactive := isInteractive()
 
-	// 1. Check for updates (fail-open, runs in background concept but blocking for simplicity)
-	autoupdate.Check()
+	// Helper to print status
+	printStatus := func(msg string) {
+		if interactive {
+			fmt.Fprintf(os.Stderr, "%s[zeude]%s %s", colorBlue, colorReset, msg)
+		}
+	}
+	printOK := func() {
+		if interactive {
+			fmt.Fprintf(os.Stderr, " %s✓%s\n", colorGreen, colorReset)
+		}
+	}
+	printInfo := func(info string) {
+		if interactive {
+			fmt.Fprintf(os.Stderr, " %s%s%s\n", colorGray, info, colorReset)
+		}
+	}
 
-	// 3. Find real claude binary
+	// 1. Check for updates
+	printStatus("Checking for updates...")
+	updateResult := autoupdate.CheckWithResult()
+	if updateResult.Updated {
+		if interactive {
+			fmt.Fprintf(os.Stderr, " %s↑ %s%s\n", colorGreen, updateResult.NewVersion, colorReset)
+		}
+	} else if updateResult.NewVersionAvailable {
+		if interactive {
+			fmt.Fprintf(os.Stderr, " %s(update available: %s)%s\n", colorYellow, updateResult.NewVersion, colorReset)
+		}
+	} else {
+		printOK()
+	}
+
+	// 2. Find real claude binary
 	realClaude, err := resolver.FindRealBinary()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "zeude: %v\n", err)
 		os.Exit(1)
 	}
 
-	// 4. Sync MCP configuration from dashboard (fail-open)
-	// Returns user info for OTEL injection (helps Bedrock users who don't have email in telemetry)
+	// 3. Sync MCP configuration from dashboard (fail-open)
+	printStatus("Syncing config...")
 	syncResult := mcpconfig.Sync()
+	if syncResult.NoAgentKey {
+		if interactive {
+			fmt.Fprintf(os.Stderr, " %s(no agent key)%s\n", colorYellow, colorReset)
+		}
+	} else if syncResult.Success {
+		var parts []string
+		if syncResult.HookCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d hooks", syncResult.HookCount))
+		}
+		if syncResult.SkillCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d skills", syncResult.SkillCount))
+		}
+		if syncResult.ServerCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d servers", syncResult.ServerCount))
+		}
+		if syncResult.FromCache {
+			parts = append(parts, "cached")
+		}
+		if len(parts) > 0 {
+			printInfo(strings.Join(parts, ", "))
+		} else {
+			printOK()
+		}
+	} else {
+		if interactive {
+			fmt.Fprintf(os.Stderr, " %s(failed)%s\n", colorRed, colorReset)
+		}
+	}
 
-	// 5. Show startup banner (only in interactive mode)
+	// 4. Show welcome message
 	if interactive {
 		showStartupBanner(syncResult)
 	}
 
-	// 6. Inject telemetry environment variables (only if not already set)
+	// 5. Inject telemetry environment variables (only if not already set)
 	injectTelemetryEnv(syncResult)
 
-	// 7. Exec real claude (replaces this process - no PTY needed!)
-	// This is fail-open: if syscall.Exec fails, we exit with error
+	// 6. Exec real claude (replaces this process - no PTY needed!)
 	err = syscall.Exec(realClaude, os.Args, os.Environ())
 	if err != nil {
-		// syscall.Exec only returns on error
 		fmt.Fprintf(os.Stderr, "zeude: failed to exec claude: %v\n", err)
 		os.Exit(1)
 	}
@@ -84,7 +139,7 @@ func isInteractive() bool {
 }
 
 
-// showStartupBanner displays a welcome message with sync status
+// showStartupBanner displays a welcome message
 func showStartupBanner(syncResult mcpconfig.SyncResult) {
 	// Extract username from email (part before @)
 	userName := "there"
@@ -95,43 +150,19 @@ func showStartupBanner(syncResult mcpconfig.SyncResult) {
 		}
 	}
 
-	// Build status indicators
-	var statusParts []string
-
 	// Version
 	version := autoupdate.GetVersion()
+	versionStr := ""
 	if version != "dev" {
-		statusParts = append(statusParts, fmt.Sprintf("v%s", version))
+		versionStr = fmt.Sprintf(" %sv%s%s", colorGray, version, colorReset)
 	}
 
-	// Sync status
-	if syncResult.Success {
-		if syncResult.FromCache {
-			statusParts = append(statusParts, fmt.Sprintf("%s(cached)%s", colorYellow, colorGray))
-		}
-		if syncResult.HookCount > 0 {
-			statusParts = append(statusParts, fmt.Sprintf("%d hooks", syncResult.HookCount))
-		}
-		if syncResult.SkillCount > 0 {
-			statusParts = append(statusParts, fmt.Sprintf("%d skills", syncResult.SkillCount))
-		}
-		if syncResult.ServerCount > 0 {
-			statusParts = append(statusParts, fmt.Sprintf("%d servers", syncResult.ServerCount))
-		}
-	}
-
-	// Print banner
-	fmt.Fprintf(os.Stderr, "%s[zeude]%s Hi %s%s%s!", colorBlue, colorReset, colorGreen, userName, colorReset)
-
-	if len(statusParts) > 0 {
-		fmt.Fprintf(os.Stderr, " %s%s%s", colorGray, strings.Join(statusParts, " · "), colorReset)
-	}
-
-	fmt.Fprintf(os.Stderr, "\n")
+	// Print welcome
+	fmt.Fprintf(os.Stderr, "%s[zeude]%s Ready! Hi %s%s%s%s\n", colorBlue, colorReset, colorGreen, userName, colorReset, versionStr)
 
 	// Show warning if agent key is not configured
 	if syncResult.NoAgentKey {
-		fmt.Fprintf(os.Stderr, "%s[zeude]%s %s⚠ Agent key not configured. Run: echo 'agent_key=YOUR_KEY' > ~/.zeude/credentials%s\n",
+		fmt.Fprintf(os.Stderr, "%s[zeude]%s %s⚠ Run: echo 'agent_key=YOUR_KEY' > ~/.zeude/credentials%s\n",
 			colorBlue, colorReset, colorYellow, colorReset)
 	}
 }

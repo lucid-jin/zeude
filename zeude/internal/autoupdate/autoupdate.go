@@ -4,7 +4,6 @@ package autoupdate
 import (
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -88,15 +87,34 @@ func writeCurrentVersion() {
 	os.WriteFile(versionFile, []byte(Version), 0644)
 }
 
+// UpdateResult contains the result of an update check.
+type UpdateResult struct {
+	Skipped             bool   // True if check was skipped (checked recently)
+	NewVersionAvailable bool   // True if a new version is available
+	NewVersion          string // The new version string
+	Updated             bool   // True if update was successfully applied
+	Error               error  // Error if check or update failed
+}
+
 // Check checks for updates and self-updates if a newer version is available.
 // This is fail-open: any error is logged and execution continues.
+// Deprecated: Use CheckWithResult for more detailed information.
 func Check() {
+	CheckWithResult()
+}
+
+// CheckWithResult checks for updates and returns detailed result.
+// This is fail-open: any error is returned but execution continues.
+func CheckWithResult() UpdateResult {
+	result := UpdateResult{}
+
 	// Always write current version for hook to read
 	writeCurrentVersion()
 
 	if Version == "dev" {
 		// Skip update check for development builds
-		return
+		result.Skipped = true
+		return result
 	}
 
 	configDir := filepath.Join(os.Getenv("HOME"), ".zeude")
@@ -104,7 +122,8 @@ func Check() {
 
 	// Check if we should skip (checked recently)
 	if shouldSkip(lastCheckFile) {
-		return
+		result.Skipped = true
+		return result
 	}
 
 	// Update last check time (do this first to avoid repeated checks on failure)
@@ -113,32 +132,32 @@ func Check() {
 	// Check remote version
 	remoteVersion, err := fetchRemoteVersion()
 	if err != nil {
-		log.Printf("[zeude-update] failed to check version: %v", err)
-		return
+		result.Error = err
+		return result
 	}
+
+	result.NewVersion = remoteVersion
 
 	// Compare versions
 	if !isNewer(remoteVersion, Version) {
 		// Already up to date - mark as successful
 		MarkUpdateSuccess()
-		return
+		return result
 	}
 
-	// Notify user about available update
-	fmt.Fprintf(os.Stderr, "\n\033[1;34m[zeude]\033[0m New version available: %s (current: %s)\n", remoteVersion, Version)
-	fmt.Fprintf(os.Stderr, "\033[1;34m[zeude]\033[0m Updating...")
+	result.NewVersionAvailable = true
 
-	// Perform update
+	// Perform update silently (main.go will show status)
 	if err := performUpdate(); err != nil {
-		fmt.Fprintf(os.Stderr, " \033[1;31mfailed\033[0m: %v\n", err)
-		return
+		result.Error = err
+		return result
 	}
 
 	// Mark update as successful
 	MarkUpdateSuccess()
+	result.Updated = true
 
-	fmt.Fprintf(os.Stderr, " \033[1;32mdone!\033[0m\n")
-	fmt.Fprintf(os.Stderr, "\033[1;34m[zeude]\033[0m Updated to %s. Changes take effect on next run.\n\n", remoteVersion)
+	return result
 }
 
 // shouldSkip returns true if we checked recently (within checkInterval)
