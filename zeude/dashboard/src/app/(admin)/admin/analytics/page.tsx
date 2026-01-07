@@ -5,6 +5,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
+  Tooltip as UITooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import {
   Table,
   TableBody,
   TableCell,
@@ -67,6 +73,9 @@ interface UserEfficiency {
   contextGrowthRate: number
   retryDensity: number
   efficiencyScore: number
+  costEfficiency?: number
+  workQuality?: number
+  contextEfficiency?: number
   tips: string[]
 }
 
@@ -273,6 +282,7 @@ export default function AnalyticsPage() {
   }
 
   return (
+    <TooltipProvider>
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
@@ -436,6 +446,7 @@ export default function AnalyticsPage() {
                     <span className="sm:hidden">Avg In</span>
                   </SortHeader>
                   <SortHeader field="efficiencyScore">Score</SortHeader>
+                  <TableHead className="text-center hidden lg:table-cell">Score Breakdown</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -461,7 +472,46 @@ export default function AnalyticsPage() {
                       {formatNumber(user.avgInputPerRequest)}
                     </TableCell>
                     <TableCell className="text-center">
-                      {getEfficiencyBadge(user.efficiencyScore)}
+                      <UITooltip>
+                        <TooltipTrigger>
+                          {getEfficiencyBadge(user.efficiencyScore)}
+                        </TooltipTrigger>
+                        <TooltipContent className="lg:hidden">
+                          <div className="text-xs space-y-1">
+                            <div>비용 효율: {Math.round((user.costEfficiency || 0) * 100)}%</div>
+                            <div>작업 품질: {Math.round((user.workQuality || 0) * 100)}%</div>
+                            <div>컨텍스트 규율: {Math.round((user.contextEfficiency || 0) * 100)}%</div>
+                          </div>
+                        </TooltipContent>
+                      </UITooltip>
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      <div className="flex gap-2 justify-center">
+                        <UITooltip>
+                          <TooltipTrigger>
+                            <Badge variant="outline" className={`text-xs ${(user.costEfficiency || 0) >= 0.8 ? 'border-green-500 text-green-600' : (user.costEfficiency || 0) >= 0.5 ? 'border-yellow-500 text-yellow-600' : 'border-red-500 text-red-600'}`}>
+                              💰 {Math.round((user.costEfficiency || 0) * 100)}
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent>비용 효율성 (output/cost)</TooltipContent>
+                        </UITooltip>
+                        <UITooltip>
+                          <TooltipTrigger>
+                            <Badge variant="outline" className={`text-xs ${(user.workQuality || 0) >= 0.9 ? 'border-green-500 text-green-600' : (user.workQuality || 0) >= 0.8 ? 'border-yellow-500 text-yellow-600' : 'border-red-500 text-red-600'}`}>
+                              ✅ {Math.round((user.workQuality || 0) * 100)}
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent>작업 품질 (1 - retry)</TooltipContent>
+                        </UITooltip>
+                        <UITooltip>
+                          <TooltipTrigger>
+                            <Badge variant="outline" className={`text-xs ${(user.contextEfficiency || 0) >= 0.5 ? 'border-green-500 text-green-600' : (user.contextEfficiency || 0) >= 0.2 ? 'border-yellow-500 text-yellow-600' : 'border-red-500 text-red-600'}`}>
+                              📦 {Math.round((user.contextEfficiency || 0) * 100)}
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent>컨텍스트 규율 (1 / growth)</TooltipContent>
+                        </UITooltip>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -796,6 +846,7 @@ export default function AnalyticsPage() {
         </DialogContent>
       </Dialog>
     </div>
+    </TooltipProvider>
   )
 }
 

@@ -1,6 +1,7 @@
 import { getSession } from '@/lib/session'
 import { getClickHouseClient } from '@/lib/clickhouse'
 import { createServerClient } from '@/lib/supabase'
+import { calculateEfficiencyScore } from '@/lib/efficiency'
 
 interface LeaderboardUser {
   rank: number
@@ -72,24 +73,37 @@ export async function GET(req: Request) {
           format: 'JSONEachRow',
         }),
 
-        // Top 10 by efficiency (cache hit rate) - minimum 10 requests to qualify
+        // Top 10 by composite efficiency score - minimum 10 requests to qualify
         clickhouse.query({
           query: `
             SELECT
-              user_id,
-              any(user_email) as user_email,
-              sum(cache_read_tokens) as total_cache_read,
-              sum(input_tokens) as total_input,
-              sum(request_count) as total_requests,
-              sum(cache_read_tokens) / nullIf(sum(input_tokens), 0) as cache_hit_rate
-            FROM token_usage_hourly
-            WHERE hour >= now() - INTERVAL ${days} DAY
-              AND user_id != ''
-              AND input_tokens + cache_read_tokens > 0
-            GROUP BY user_id
-            HAVING total_requests >= 10
-            ORDER BY cache_hit_rate DESC
-            LIMIT 10
+              t.user_id,
+              t.user_email,
+              t.output_tokens,
+              t.cost_usd,
+              coalesce(r.avg_retry_density, 0.10) as retry_density,
+              coalesce(c.avg_growth_rate, 2.0) as growth_rate,
+              t.request_count
+            FROM (
+              SELECT user_id, any(user_email) as user_email,
+                sum(output_tokens) as output_tokens,
+                sum(cost_usd) as cost_usd,
+                sum(request_count) as request_count
+              FROM token_usage_hourly
+              WHERE hour >= now() - INTERVAL ${days} DAY AND user_id != ''
+              GROUP BY user_id
+              HAVING request_count >= 10
+            ) t
+            LEFT JOIN (
+              SELECT user_id, avg(retry_density) as avg_retry_density
+              FROM retry_analysis WHERE date >= today() - ${days}
+              GROUP BY user_id
+            ) r ON t.user_id = r.user_id
+            LEFT JOIN (
+              SELECT user_id, avg(growth_rate) as avg_growth_rate
+              FROM context_growth_analysis WHERE date >= today() - ${days}
+              GROUP BY user_id
+            ) c ON t.user_id = c.user_id
           `,
           format: 'JSONEachRow',
         }),
@@ -136,7 +150,7 @@ export async function GET(req: Request) {
       ])
 
       const tokenData = tokenDataRaw as { user_id: string; user_email: string; total_tokens: string }[]
-      const efficiencyData = efficiencyDataRaw as { user_id: string; user_email: string; cache_hit_rate: number; request_count: string }[]
+      const efficiencyData = efficiencyDataRaw as { user_id: string; user_email: string; output_tokens: string; cost_usd: string; retry_density: number; growth_rate: number; request_count: string }[]
       const skillUsersData = skillUsersDataRaw as { user_id: string; user_email: string; skill_count: string; top_skill: string }[]
       const skillAdoptionData = skillAdoptionDataRaw as { total_users: string; skill_users: string }[]
 
@@ -205,13 +219,14 @@ export async function GET(req: Request) {
       if (allZeudeIds.size > 0 || allEmails.size > 0) {
         const supabase = createServerClient()
 
-        // Build query conditions
+        // Build query conditions - emails need quotes for Supabase filter
         const conditions: string[] = []
         if (allZeudeIds.size > 0) {
           conditions.push(`id.in.(${Array.from(allZeudeIds).join(',')})`)
         }
         if (allEmails.size > 0) {
-          conditions.push(`email.in.(${Array.from(allEmails).join(',')})`)
+          const quotedEmails = Array.from(allEmails).map(e => `"${e}"`).join(',')
+          conditions.push(`email.in.(${quotedEmails})`)
         }
 
         // Query by both id and email to cover all cases
@@ -274,16 +289,30 @@ export async function GET(req: Request) {
         }
       })
 
-      // Format efficiency leaderboard
-      const topEfficiencyUsers: LeaderboardUser[] = efficiencyData.map((row, index) => {
-        const rate = row.cache_hit_rate || 0
+      // Calculate composite efficiency score and format efficiency leaderboard
+      const efficiencyWithScores = efficiencyData.map((row) => {
+        const { efficiencyScore } = calculateEfficiencyScore({
+          retryDensity: row.retry_density || 0.10,
+          growthRate: row.growth_rate || 2.0,
+          outputTokens: parseInt(row.output_tokens) || 0,
+          costUsd: parseFloat(row.cost_usd) || 0,
+        })
+
         return {
-          rank: index + 1,
-          userName: getDisplayName(row.user_id, row.user_email),
-          value: rate,
-          formattedValue: `${Math.round(rate * 100)}%`,
+          user_id: row.user_id,
+          user_email: row.user_email,
+          efficiencyScore,
         }
       })
+
+      // Sort by efficiency score descending and take top 10
+      efficiencyWithScores.sort((a, b) => b.efficiencyScore - a.efficiencyScore)
+      const topEfficiencyUsers: LeaderboardUser[] = efficiencyWithScores.slice(0, 10).map((row, index) => ({
+        rank: index + 1,
+        userName: getDisplayName(row.user_id, row.user_email),
+        value: row.efficiencyScore,
+        formattedValue: `${row.efficiencyScore}점`,
+      }))
 
       // Format skill users leaderboard
       const topSkillUsers: SkillLeaderboardUser[] = skillUsersData.map((row, index) => ({

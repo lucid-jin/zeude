@@ -4,6 +4,12 @@ import { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Trophy, Zap, RefreshCw, Medal, Wand2, Users } from 'lucide-react'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 
 interface LeaderboardUser {
   rank: number
@@ -73,6 +79,7 @@ export default function LeaderboardPage() {
   }
 
   return (
+    <TooltipProvider>
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
@@ -155,7 +162,7 @@ export default function LeaderboardPage() {
               Most Efficient Users
             </CardTitle>
             <p className="text-sm text-muted-foreground">
-              Ranked by cache hit rate (min. 10 requests)
+              Ranked by composite efficiency score
             </p>
           </CardHeader>
           <CardContent>
@@ -177,8 +184,8 @@ export default function LeaderboardPage() {
                       <span className="font-medium">{user.userName}</span>
                     </div>
                     <span className={`font-mono text-sm font-semibold ${
-                      user.value >= 0.9 ? 'text-green-600' :
-                      user.value >= 0.7 ? 'text-yellow-600' : 'text-red-600'
+                      user.value >= 80 ? 'text-green-600' :
+                      user.value >= 60 ? 'text-yellow-600' : 'text-red-600'
                     }`}>
                       {user.formattedValue}
                     </span>
@@ -292,5 +299,6 @@ export default function LeaderboardPage() {
         </p>
       )}
     </div>
+    </TooltipProvider>
   )
 }
