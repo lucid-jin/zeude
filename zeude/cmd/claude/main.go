@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/zeude/zeude/internal/autoupdate"
@@ -46,69 +47,80 @@ func main() {
 		}
 	}
 
-	// 1. Check for updates
-	printStatus("Checking for updates...")
-	updateResult := autoupdate.CheckWithResult()
-	if updateResult.Updated {
-		if interactive {
-			fmt.Fprintf(os.Stderr, " %s↑ %s%s\n", colorGreen, updateResult.NewVersion, colorReset)
-		}
-	} else if updateResult.NewVersionAvailable {
-		if interactive {
-			fmt.Fprintf(os.Stderr, " %s(update available: %s)%s\n", colorYellow, updateResult.NewVersion, colorReset)
-		}
-	} else {
-		printOK()
-	}
+	// 1. Start parallel initialization (update check + config sync)
+	printStatus("Initializing...")
 
-	// 2. Find real claude binary
+	var updateResult autoupdate.UpdateResult
+	var syncResult mcpconfig.SyncResult
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		updateResult = autoupdate.CheckWithResult()
+	}()
+	go func() {
+		defer wg.Done()
+		syncResult = mcpconfig.Sync()
+	}()
+
+	// 2. Find real claude binary (while HTTP requests are in progress)
 	realClaude, err := resolver.FindRealBinary()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "zeude: %v\n", err)
 		os.Exit(1)
 	}
 
-	// 3. Sync MCP configuration from dashboard (fail-open)
-	printStatus("Syncing config...")
-	syncResult := mcpconfig.Sync()
-	if syncResult.NoAgentKey {
-		if interactive {
-			fmt.Fprintf(os.Stderr, " %s(no agent key)%s\n", colorYellow, colorReset)
-		}
-	} else if syncResult.Success {
-		var parts []string
-		if syncResult.HookCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d hooks", syncResult.HookCount))
-		}
-		if syncResult.SkillCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d skills", syncResult.SkillCount))
-		}
-		if syncResult.ServerCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d servers", syncResult.ServerCount))
-		}
-		if syncResult.FromCache {
-			parts = append(parts, "cached")
-		}
-		if len(parts) > 0 {
-			printInfo(strings.Join(parts, ", "))
-		} else {
-			printOK()
-		}
-	} else {
-		if interactive {
-			fmt.Fprintf(os.Stderr, " %s(failed)%s\n", colorRed, colorReset)
-		}
+	// 3. Wait for parallel tasks to complete
+	wg.Wait()
+
+	// 4. Display results
+	// Build status parts
+	var statusParts []string
+
+	// Update status
+	if updateResult.Updated {
+		statusParts = append(statusParts, fmt.Sprintf("%s↑%s%s", colorGreen, updateResult.NewVersion, colorGray))
+	} else if updateResult.NewVersionAvailable {
+		statusParts = append(statusParts, fmt.Sprintf("%supdate: %s%s", colorYellow, updateResult.NewVersion, colorGray))
 	}
 
-	// 4. Show welcome message
+	// Sync status
+	if syncResult.NoAgentKey {
+		statusParts = append(statusParts, fmt.Sprintf("%sno agent key%s", colorYellow, colorGray))
+	} else if syncResult.Success {
+		if syncResult.HookCount > 0 {
+			statusParts = append(statusParts, fmt.Sprintf("%d hooks", syncResult.HookCount))
+		}
+		if syncResult.SkillCount > 0 {
+			statusParts = append(statusParts, fmt.Sprintf("%d skills", syncResult.SkillCount))
+		}
+		if syncResult.ServerCount > 0 {
+			statusParts = append(statusParts, fmt.Sprintf("%d servers", syncResult.ServerCount))
+		}
+		if syncResult.FromCache {
+			statusParts = append(statusParts, "cached")
+		}
+	} else if !syncResult.NoAgentKey {
+		statusParts = append(statusParts, fmt.Sprintf("%ssync failed%s", colorRed, colorGray))
+	}
+
+	// Print combined status
+	if len(statusParts) > 0 {
+		printInfo(strings.Join(statusParts, ", "))
+	} else {
+		printOK()
+	}
+
+	// 5. Show welcome message
 	if interactive {
 		showStartupBanner(syncResult)
 	}
 
-	// 5. Inject telemetry environment variables (only if not already set)
+	// 6. Inject telemetry environment variables (only if not already set)
 	injectTelemetryEnv(syncResult)
 
-	// 6. Exec real claude (replaces this process - no PTY needed!)
+	// 7. Exec real claude (replaces this process - no PTY needed!)
 	err = syscall.Exec(realClaude, os.Args, os.Environ())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "zeude: failed to exec claude: %v\n", err)

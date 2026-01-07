@@ -6,11 +6,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 	"time"
 )
+
+// packageJSON represents the structure of package.json for version extraction.
+type packageJSON struct {
+	Version string `json:"version"`
+}
 
 // InstallStatus represents the installation status of an MCP server.
 type InstallStatus struct {
@@ -117,13 +123,13 @@ func checkNpxCache(packageName string) (bool, string) {
 	// Check if the package directory exists in global node_modules
 	pkgPath := globalPath + "/" + packageName
 	if checkFileExists(pkgPath) {
-		// Try to read package version from package.json
-		ctx2, cancel2 := context.WithTimeout(context.Background(), 1*time.Second)
-		defer cancel2()
-		versionCmd := exec.CommandContext(ctx2, "node", "-p", "require('"+pkgPath+"/package.json').version")
-		versionOutput, err := versionCmd.Output()
-		if err == nil {
-			return true, strings.TrimSpace(string(versionOutput))
+		// Try to read package version from package.json using Go native JSON
+		pkgJSONPath := pkgPath + "/package.json"
+		if data, err := os.ReadFile(pkgJSONPath); err == nil {
+			var pkg packageJSON
+			if json.Unmarshal(data, &pkg) == nil && pkg.Version != "" {
+				return true, pkg.Version
+			}
 		}
 		return true, ""
 	}
@@ -234,19 +240,12 @@ func checkCommandExists(command string) bool {
 	return cmd.Run() == nil
 }
 
-// ReportInstallStatus sends installation status to the dashboard.
-func ReportInstallStatus(agentKey string, status []InstallStatus) error {
-	if len(status) == 0 {
-		return nil
-	}
-
-	report := InstallStatusReport{
-		InstallStatus: status,
-	}
-
-	data, err := json.Marshal(report)
+// reportStatusToAPI sends a JSON payload to the dashboard status API.
+// This is a shared helper to avoid code duplication.
+func reportStatusToAPI(agentKey string, payload interface{}) error {
+	data, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("failed to marshal install status: %w", err)
+		return fmt.Errorf("failed to marshal status: %w", err)
 	}
 
 	url := fmt.Sprintf("%s/api/status/_", getDashboardURL())
@@ -273,6 +272,18 @@ func ReportInstallStatus(agentKey string, status []InstallStatus) error {
 		return fmt.Errorf("status report failed: %d", resp.StatusCode)
 	}
 
+	return nil
+}
+
+// ReportInstallStatus sends installation status to the dashboard.
+func ReportInstallStatus(agentKey string, status []InstallStatus) error {
+	if len(status) == 0 {
+		return nil
+	}
+	report := InstallStatusReport{InstallStatus: status}
+	if err := reportStatusToAPI(agentKey, report); err != nil {
+		return err
+	}
 	logDebug("reported install status for %d servers", len(status))
 	return nil
 }
@@ -294,38 +305,9 @@ func ReportHookInstallStatus(agentKey string, status []HookInstallStatus) error 
 	if len(status) == 0 {
 		return nil
 	}
-
-	report := HookInstallStatusReport{
-		HookInstallStatus: status,
-	}
-
-	data, err := json.Marshal(report)
-	if err != nil {
-		return fmt.Errorf("failed to marshal hook install status: %w", err)
-	}
-
-	url := fmt.Sprintf("%s/api/status/_", getDashboardURL())
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(data))
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "zeude-cli/1.0")
-	req.Header.Set("Authorization", "Bearer "+agentKey)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to send hook status: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("hook status report failed: %d", resp.StatusCode)
+	report := HookInstallStatusReport{HookInstallStatus: status}
+	if err := reportStatusToAPI(agentKey, report); err != nil {
+		return err
 	}
 
 	logDebug("reported install status for %d hooks", len(status))

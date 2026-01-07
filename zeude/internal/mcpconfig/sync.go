@@ -3,6 +3,7 @@
 package mcpconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,11 +17,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zeude/zeude/internal/config"
 )
 
 const (
-	// DefaultDashboardURL is the default Zeude dashboard URL.
-	DefaultDashboardURL = "https://cc.zep.works"
 	// ConfigFetchTimeout is the maximum time to wait for config fetch.
 	ConfigFetchTimeout = 2500 * time.Millisecond
 	// CacheFile is the cached config file name.
@@ -224,7 +225,7 @@ func getDashboardURL() string {
 	if url := os.Getenv("ZEUDE_DASHBOARD_URL"); url != "" {
 		return strings.TrimSuffix(url, "/")
 	}
-	return DefaultDashboardURL
+	return config.DefaultDashboardURL
 }
 
 // fetchConfig fetches MCP config from the dashboard API.
@@ -427,6 +428,25 @@ func copyFile(src, dst string, perm os.FileMode) error {
 		return err
 	}
 	return os.WriteFile(dst, srcData, perm)
+}
+
+// writeFileIfChanged writes data to file only if content has changed.
+// Returns (written bool, error). written=false means file was unchanged.
+func writeFileIfChanged(targetPath string, data []byte, perm os.FileMode) (bool, error) {
+	// Check if file exists and has same content
+	existing, err := os.ReadFile(targetPath)
+	if err == nil {
+		// File exists - compare content directly (faster than hashing)
+		if bytes.Equal(existing, data) {
+			logDebug("file unchanged, skipping: %s", targetPath)
+			return false, nil
+		}
+	}
+	// File doesn't exist or content changed - write it
+	if err := writeFileAtomic(targetPath, data, perm); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // saveCachedConfig saves the config to cache with TTL.
@@ -957,11 +977,12 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 		}
 		scriptBuilder.WriteString(script)
 
-		// Write hook file
+		// Write hook file (only if content changed)
 		filename := sanitizeFilename(hook.Name) + ext
 		hookPath := filepath.Join(eventDir, filename)
 
-		if err := writeFileAtomic(hookPath, []byte(scriptBuilder.String()), 0755); err != nil {
+		written, err := writeFileIfChanged(hookPath, []byte(scriptBuilder.String()), 0755)
+		if err != nil {
 			logError("failed to write hook %s: %v", hookPath, err)
 			continue
 		}
@@ -975,8 +996,12 @@ func installHooks(hooks []Hook, agentKey, dashboardURL, userEmail, team string) 
 		// Track hook ID for status reporting
 		installedHookIDs = append(installedHookIDs, hook.ID)
 
-		installedCount++
-		logDebug("installed hook: %s -> %s", hook.Name, hookPath)
+		if written {
+			installedCount++
+			logDebug("installed hook: %s -> %s", hook.Name, hookPath)
+		} else {
+			logDebug("hook unchanged: %s", hook.Name)
+		}
 	}
 
 	// Remove hooks that were previously managed but no longer exist
@@ -1153,18 +1178,23 @@ func installSkills(skills []Skill) error {
 		content.WriteString("---\n\n")
 		content.WriteString(skill.Content)
 
-		// Write skill file
+		// Write skill file (only if content changed)
 		filename := sanitizeFilename(skill.Slug) + ".md"
 		skillPath := filepath.Join(commandsDir, filename)
 
-		if err := writeFileAtomic(skillPath, []byte(content.String()), 0644); err != nil {
+		written, err := writeFileIfChanged(skillPath, []byte(content.String()), 0644)
+		if err != nil {
 			logError("failed to write skill %s: %v", skillPath, err)
 			continue
 		}
 
 		newManagedSkills = append(newManagedSkills, skillPath)
-		installedCount++
-		logDebug("installed skill: %s -> %s", skill.Name, skillPath)
+		if written {
+			installedCount++
+			logDebug("installed skill: %s -> %s", skill.Name, skillPath)
+		} else {
+			logDebug("skill unchanged: %s", skill.Name)
+		}
 	}
 
 	// Remove skills that were previously managed but no longer exist
@@ -1356,8 +1386,8 @@ func Sync() SyncResult {
 		select {
 		case <-done:
 			logDebug("install status reporting completed")
-		case <-time.After(10 * time.Second):
-			logDebug("install status reporting timed out")
+		case <-time.After(2 * time.Second):
+			logDebug("install status reporting timed out - proceeding")
 		}
 	}
 
