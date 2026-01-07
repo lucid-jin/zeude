@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -135,7 +136,7 @@ func CheckWithResult() UpdateResult {
 
 	result.NewVersionAvailable = true
 
-	// Perform update silently (main.go will show status)
+	// Perform update
 	if err := performUpdate(); err != nil {
 		result.Error = err
 		return result
@@ -144,6 +145,16 @@ func CheckWithResult() UpdateResult {
 	// Mark update as successful
 	MarkUpdateSuccess()
 	result.Updated = true
+
+	// Re-exec with new binary immediately
+	execPath, err := os.Executable()
+	if err == nil {
+		execPath, _ = filepath.EvalSymlinks(execPath)
+		fmt.Fprintf(os.Stderr, "\n")
+		// Replace current process with new binary
+		syscall.Exec(execPath, os.Args, os.Environ())
+		// If exec fails, continue with old binary
+	}
 
 	return result
 }
