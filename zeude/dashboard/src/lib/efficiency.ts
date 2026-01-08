@@ -73,8 +73,21 @@ export function calculateEfficiencyScore(metrics: EfficiencyMetrics): Efficiency
   // 1. Work Quality (10%): 1 - retry_density (capped at 0 minimum)
   const workQuality = Math.max(0, 1 - retryDensity)
 
-  // 2. Context Efficiency (20%): 1 / growth_rate (capped at 1 max)
-  const contextEfficiency = Math.min(1, 1 / Math.max(growthRate, 1))
+  // 2. Context Efficiency (20%): Penalize both extremes
+  // - Too low (<0.5): Context shrinking = not leveraging previous work
+  // - Too high (>2): Context explosion = inefficient accumulation
+  // - Ideal: 0.5 ~ 2.0 (moderate growth is normal)
+  let contextEfficiency: number
+  if (growthRate < 0.5) {
+    // Too low - linear penalty (0.5 → 1.0, 0.25 → 0.5, 0 → 0)
+    contextEfficiency = growthRate * 2
+  } else if (growthRate <= 2) {
+    // Ideal range - perfect score
+    contextEfficiency = 1.0
+  } else {
+    // Too high - inverse penalty
+    contextEfficiency = Math.min(1, 2 / growthRate)
+  }
 
   // 3. Cache Efficiency (35%): How well user leverages prompt caching
   // Higher cache read tokens relative to total processed = better
