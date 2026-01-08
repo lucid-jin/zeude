@@ -14,6 +14,8 @@ interface UserEfficiency {
   costEfficiency: number
   workQuality: number
   contextEfficiency: number
+  cacheEfficiency: number
+  requestsPerDollar: number
   tips: string[]
 }
 
@@ -36,7 +38,7 @@ interface UnifiedUserData {
 // Efficiency thresholds
 const THRESHOLDS = {
   cacheHitRate: { good: 0.85, warning: 0.60 },
-  avgInputPerRequest: { good: 20000, warning: 50000 },
+  // avgInputPerRequest removed: high input with context is GOOD, not bad
   contextGrowthRate: { good: 2, warning: 5 },
   retryDensity: { good: 0.10, warning: 0.20 },
 }
@@ -248,7 +250,9 @@ export async function GET() {
           contextGrowthRate,
           retryDensity,
           outputTokens,
-          costUsd
+          costUsd,
+          cacheReadTokens,
+          requestCount
         )
       })
 
@@ -277,7 +281,9 @@ function generateUserEfficiency(
   contextGrowthRate: number,
   retryDensity: number,
   outputTokens: number,
-  costUsd: number
+  costUsd: number,
+  cacheReadTokens: number,
+  requestCount: number
 ): UserEfficiency {
   const tips: string[] = []
 
@@ -288,11 +294,8 @@ function generateUserEfficiency(
     tips.push('Consider extending session duration for better cache hit rates')
   }
 
-  if (avgInputPerRequest > THRESHOLDS.avgInputPerRequest.warning) {
-    tips.push('Use @file to include only necessary files')
-  } else if (avgInputPerRequest > THRESHOLDS.avgInputPerRequest.good) {
-    tips.push('Consider reducing context size with /compact')
-  }
+  // Note: avgInputPerRequest no longer generates warnings
+  // High input with good context is actually beneficial
 
   if (contextGrowthRate > THRESHOLDS.contextGrowthRate.warning) {
     tips.push('Use /compact regularly to manage context growth')
@@ -306,12 +309,21 @@ function generateUserEfficiency(
     tips.push('Review prompt patterns that lead to retries')
   }
 
-  // Calculate efficiency score using shared utility
-  const { efficiencyScore, costEfficiency, workQuality, contextEfficiency } = calculateEfficiencyScore({
+  // Calculate efficiency score using shared utility with new metrics
+  const {
+    efficiencyScore,
+    costEfficiency,
+    workQuality,
+    contextEfficiency,
+    cacheEfficiency = 0,
+    requestsPerDollar = 0
+  } = calculateEfficiencyScore({
     retryDensity,
     growthRate: contextGrowthRate,
     outputTokens,
     costUsd,
+    cacheReadTokens,
+    requestCount,
   })
 
   return {
@@ -325,6 +337,8 @@ function generateUserEfficiency(
     costEfficiency,
     workQuality,
     contextEfficiency,
+    cacheEfficiency,
+    requestsPerDollar,
     tips,
   }
 }

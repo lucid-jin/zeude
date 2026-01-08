@@ -81,13 +81,15 @@ export async function GET(req: Request) {
               t.user_email as user_email,
               t.output_tokens,
               t.cost_usd,
+              t.cache_read_tokens,
+              t.request_count,
               coalesce(r.avg_retry_density, 0.10) as retry_density,
-              coalesce(c.avg_growth_rate, 2.0) as growth_rate,
-              t.request_count
+              coalesce(c.avg_growth_rate, 2.0) as growth_rate
             FROM (
               SELECT user_id, any(user_email) as user_email,
                 sum(output_tokens) as output_tokens,
                 sum(cost_usd) as cost_usd,
+                sum(cache_read_tokens) as cache_read_tokens,
                 sum(request_count) as request_count
               FROM token_usage_hourly
               WHERE hour >= now() - INTERVAL ${days} DAY AND user_id != ''
@@ -150,7 +152,7 @@ export async function GET(req: Request) {
       ])
 
       const tokenData = tokenDataRaw as { user_id: string; user_email: string; total_tokens: string }[]
-      const efficiencyData = efficiencyDataRaw as { user_id: string; user_email: string; output_tokens: string; cost_usd: string; retry_density: number; growth_rate: number; request_count: string }[]
+      const efficiencyData = efficiencyDataRaw as { user_id: string; user_email: string; output_tokens: string; cost_usd: string; cache_read_tokens: string; request_count: string; retry_density: number; growth_rate: number }[]
       const skillUsersData = skillUsersDataRaw as { user_id: string; user_email: string; skill_count: string; top_skill: string }[]
       const skillAdoptionData = skillAdoptionDataRaw as { total_users: string; skill_users: string }[]
 
@@ -309,6 +311,8 @@ export async function GET(req: Request) {
           growthRate: row.growth_rate || 2.0,
           outputTokens: parseInt(row.output_tokens) || 0,
           costUsd: parseFloat(row.cost_usd) || 0,
+          cacheReadTokens: parseInt(row.cache_read_tokens) || 0,
+          requestCount: parseInt(row.request_count) || 0,
         })
 
         return {

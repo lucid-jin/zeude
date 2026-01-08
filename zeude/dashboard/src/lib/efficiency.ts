@@ -5,10 +5,12 @@
  * used by both /api/admin/analytics/efficiency and /api/leaderboard
  */
 
-// Cost efficiency normalization: tokens per dollar target
-// Based on Anthropic pricing (~$15/1M output tokens = ~66,666 tokens/$1)
-// Target efficiency: 50,000 tokens/$1 (75% of theoretical max)
-export const TOKENS_PER_DOLLAR_TARGET = 50000
+// Target: 50 requests per dollar (good interactive usage)
+export const REQUESTS_PER_DOLLAR_TARGET = 50
+
+// Cache-weighted efficiency target
+// (cacheReadTokens * 1.0 + outputTokens * 2.0) / costUsd
+export const CACHE_WEIGHTED_TARGET = 100000
 
 // Score thresholds for UI display
 export const EFFICIENCY_THRESHOLDS = {
@@ -17,11 +19,21 @@ export const EFFICIENCY_THRESHOLDS = {
   // below 60 = red
 }
 
+// Cache hit rate thresholds
+export const CACHE_THRESHOLDS = {
+  excellent: 0.85,  // 85%+ cache hit = excellent
+  good: 0.60,       // 60%+ = good
+  // below 60% = needs improvement
+}
+
 export interface EfficiencyMetrics {
   retryDensity: number
   growthRate: number
   outputTokens: number
   costUsd: number
+  // New fields for improved scoring
+  cacheReadTokens?: number
+  requestCount?: number
 }
 
 export interface EfficiencyScoreResult {
@@ -29,45 +41,80 @@ export interface EfficiencyScoreResult {
   costEfficiency: number
   workQuality: number
   contextEfficiency: number
+  // New metrics
+  cacheEfficiency?: number
+  requestsPerDollar?: number
 }
 
 /**
  * Calculate composite efficiency score from metrics
  *
- * Components (weighted):
- * - Work Quality (15%): 1 - retry_density (lower retries = better)
- *   Note: Reduced weight because current retry detection heuristic is unreliable
- *   (catches normal multi-turn interactions, not just actual retries)
- * - Context Efficiency (42.5%): 1 / growth_rate (less context explosion = better)
- * - Cost Efficiency (42.5%): output_tokens / cost_usd (more output per dollar = better)
+ * NEW Components (weighted):
+ * - Work Quality (10%): 1 - retry_density (lower retries = better)
+ * - Context Efficiency (20%): 1 / growth_rate (less context explosion = better)
+ * - Cache Efficiency (35%): cache_read_tokens / (cache_read_tokens + input_tokens)
+ *   Higher cache usage = more efficient (leveraging prompt caching)
+ * - Cost Efficiency (35%): requests_per_dollar OR cache-weighted tokens
+ *   How much work done per dollar spent
  *
  * @param metrics - The efficiency metrics to calculate from
  * @returns Object containing the composite score and individual components
  */
 export function calculateEfficiencyScore(metrics: EfficiencyMetrics): EfficiencyScoreResult {
-  const { retryDensity, growthRate, outputTokens, costUsd } = metrics
+  const {
+    retryDensity,
+    growthRate,
+    outputTokens,
+    costUsd,
+    cacheReadTokens = 0,
+    requestCount = 0
+  } = metrics
 
-  // 1. Work Quality (15%): 1 - retry_density (capped at 0 minimum)
-  // Reduced weight: current heuristic conflates retries with normal multi-turn work
+  // 1. Work Quality (10%): 1 - retry_density (capped at 0 minimum)
   const workQuality = Math.max(0, 1 - retryDensity)
 
-  // 2. Context Efficiency (42.5%): 1 / growth_rate (capped at 1 max, growth_rate min 1)
+  // 2. Context Efficiency (20%): 1 / growth_rate (capped at 1 max)
   const contextEfficiency = Math.min(1, 1 / Math.max(growthRate, 1))
 
-  // 3. Cost Efficiency (42.5%): output_tokens / cost_usd, normalized
-  // If cost is 0 (free users), use neutral value of 0.5
-  let costEfficiency: number
-  if (costUsd <= 0) {
-    costEfficiency = 0.5 // Neutral value for free users
+  // 3. Cache Efficiency (35%): How well user leverages prompt caching
+  // Higher cache read tokens relative to total processed = better
+  let cacheEfficiency: number
+  const totalProcessed = cacheReadTokens + outputTokens
+  if (totalProcessed > 0) {
+    // Cache read tokens as portion of total work
+    cacheEfficiency = Math.min(1, cacheReadTokens / totalProcessed)
   } else {
-    const tokensPerDollar = outputTokens / costUsd
-    costEfficiency = Math.min(1, tokensPerDollar / TOKENS_PER_DOLLAR_TARGET)
+    cacheEfficiency = 0.5 // Neutral for users with no data
+  }
+
+  // 4. Cost Efficiency (35%): Requests per dollar OR cache-weighted
+  // Option A: How many interactions per dollar (rewards caching)
+  // Option B: Cache-weighted tokens per dollar
+  let costEfficiency: number
+  let requestsPerDollar = 0
+
+  if (costUsd <= 0) {
+    costEfficiency = 0.5 // Neutral for free users
+  } else {
+    // Primary: Requests per dollar (cleaner metric)
+    requestsPerDollar = requestCount / costUsd
+    const requestsScore = Math.min(1, requestsPerDollar / REQUESTS_PER_DOLLAR_TARGET)
+
+    // Secondary: Cache-weighted tokens per dollar
+    const cacheWeightedTokens = (cacheReadTokens * 1.0) + (outputTokens * 2.0)
+    const cacheWeightedScore = Math.min(1, cacheWeightedTokens / costUsd / CACHE_WEIGHTED_TARGET)
+
+    // Blend both approaches (60% requests, 40% cache-weighted)
+    costEfficiency = (requestsScore * 0.6) + (cacheWeightedScore * 0.4)
   }
 
   // Calculate composite efficiency score (0-100)
-  // Weights: Work Quality 15%, Context 42.5%, Cost 42.5%
+  // Weights: Work Quality 10%, Context 20%, Cache 35%, Cost 35%
   const efficiencyScore = Math.round(
-    (workQuality * 15) + (contextEfficiency * 42.5) + (costEfficiency * 42.5)
+    (workQuality * 10) +
+    (contextEfficiency * 20) +
+    (cacheEfficiency * 35) +
+    (costEfficiency * 35)
   )
 
   return {
@@ -75,6 +122,8 @@ export function calculateEfficiencyScore(metrics: EfficiencyMetrics): Efficiency
     costEfficiency,
     workQuality,
     contextEfficiency,
+    cacheEfficiency,
+    requestsPerDollar,
   }
 }
 
