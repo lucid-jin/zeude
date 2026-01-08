@@ -65,34 +65,35 @@ export async function GET(
       return Response.json({ error: 'User account is inactive' }, { status: 403 })
     }
 
-    // Get MCP servers for this user's team
-    // Servers where is_global = true OR user's team is in the teams array
-    const { data: servers, error: serversError } = await supabase
-      .from('zeude_mcp_servers')
-      .select('id, name, command, args, env, is_global, teams')
-      .eq('status', 'active')
+    // Fetch MCP servers, skills, and hooks in parallel for better performance
+    const [serversResult, skillsResult, hooksResult] = await Promise.all([
+      supabase
+        .from('zeude_mcp_servers')
+        .select('id, name, command, args, env, is_global, teams')
+        .eq('status', 'active'),
+      supabase
+        .from('zeude_skills')
+        .select('id, name, slug, description, content, is_global, teams')
+        .eq('status', 'active'),
+      supabase
+        .from('zeude_hooks')
+        .select('id, name, event, description, script_content, script_type, env, is_global, teams')
+        .eq('status', 'active'),
+    ])
+
+    const { data: servers, error: serversError } = serversResult
+    const { data: skills, error: skillsError } = skillsResult
+    const { data: hooks, error: hooksError } = hooksResult
 
     if (serversError) {
       console.error('Failed to fetch MCP servers:', serversError)
       return Response.json({ error: 'Failed to fetch config' }, { status: 500 })
     }
 
-    // Get Skills for this user's team
-    const { data: skills, error: skillsError } = await supabase
-      .from('zeude_skills')
-      .select('id, name, slug, description, content, is_global, teams')
-      .eq('status', 'active')
-
     if (skillsError) {
       console.error('Failed to fetch skills:', skillsError)
       // Non-fatal: continue without skills
     }
-
-    // Get Hooks for this user's team
-    const { data: hooks, error: hooksError } = await supabase
-      .from('zeude_hooks')
-      .select('id, name, event, description, script_content, script_type, env, is_global, teams')
-      .eq('status', 'active')
 
     if (hooksError) {
       console.error('Failed to fetch hooks:', hooksError)

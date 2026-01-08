@@ -139,6 +139,59 @@ func runDoctor() {
 		fmt.Printf("%s[FAIL]%s Real claude path not configured\n", colorRed, colorReset)
 	}
 
+	// Check hooks
+	fmt.Println()
+	fmt.Println("Hooks:")
+	hooksDir := filepath.Join(home, ".claude", "hooks")
+	if _, err := os.Stat(hooksDir); os.IsNotExist(err) {
+		fmt.Printf("%s[INFO]%s No hooks directory\n", colorGray, colorReset)
+	} else {
+		// Read hook event directories (UserPromptSubmit, Stop, etc.)
+		eventDirs, err := os.ReadDir(hooksDir)
+		if err != nil {
+			fmt.Printf("%s[FAIL]%s Cannot read hooks directory: %v\n", colorRed, colorReset, err)
+		} else {
+			hookCount := 0
+			hookIssues := 0
+			for _, eventDir := range eventDirs {
+				if !eventDir.IsDir() {
+					continue
+				}
+				eventPath := filepath.Join(hooksDir, eventDir.Name())
+				hookFiles, err := os.ReadDir(eventPath)
+				if err != nil {
+					continue
+				}
+				for _, hookFile := range hookFiles {
+					if hookFile.IsDir() {
+						continue
+					}
+					hookPath := filepath.Join(eventPath, hookFile.Name())
+					info, err := os.Stat(hookPath)
+					if err != nil {
+						fmt.Printf("%s[FAIL]%s %s/%s: cannot stat\n", colorRed, colorReset, eventDir.Name(), hookFile.Name())
+						hookIssues++
+						continue
+					}
+					hookCount++
+					mode := info.Mode()
+					// Check if executable (user execute bit)
+					if mode&0100 == 0 {
+						fmt.Printf("%s[FAIL]%s %s/%s: not executable (chmod +x needed)\n", colorRed, colorReset, eventDir.Name(), hookFile.Name())
+						hookIssues++
+					} else {
+						fmt.Printf("%s[OK]%s %s/%s\n", colorGreen, colorReset, eventDir.Name(), hookFile.Name())
+					}
+				}
+			}
+			if hookCount == 0 {
+				fmt.Printf("%s[INFO]%s No hooks installed\n", colorGray, colorReset)
+			} else if hookIssues > 0 {
+				fmt.Printf("\n%s[WARN]%s %d hook(s) have issues. Run: chmod +x ~/.claude/hooks/*/*.sh\n", colorYellow, colorReset, hookIssues)
+			}
+		}
+	}
+
 	fmt.Println()
 	fmt.Printf("%s[INFO]%s Install zeude-doctor for full diagnostics\n", colorGray, colorReset)
 }

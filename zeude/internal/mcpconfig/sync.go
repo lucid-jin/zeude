@@ -23,7 +23,7 @@ import (
 
 const (
 	// ConfigFetchTimeout is the maximum time to wait for config fetch.
-	ConfigFetchTimeout = 2500 * time.Millisecond
+	ConfigFetchTimeout = 5 * time.Second
 	// CacheFile is the cached config file name.
 	CacheFile = "config-cache.json"
 	// ManagedKeysFile tracks which MCP keys are managed by Zeude.
