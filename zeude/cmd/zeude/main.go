@@ -187,7 +187,7 @@ func runDoctor() {
 			if hookCount == 0 {
 				fmt.Printf("%s[INFO]%s No hooks installed\n", colorGray, colorReset)
 			} else if hookIssues > 0 {
-				fmt.Printf("\n%s[WARN]%s %d hook(s) have issues. Run: chmod +x ~/.claude/hooks/*/*.sh\n", colorYellow, colorReset, hookIssues)
+				fmt.Printf("\n%s[WARN]%s %d hook(s) have issues. Run: chmod +x ~/.claude/hooks/*/*\n", colorYellow, colorReset, hookIssues)
 			}
 		}
 	}

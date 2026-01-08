@@ -127,29 +127,39 @@ dashboard_url=${ZEUDE_DASHBOARD_URL:-$DEFAULT_DASHBOARD}
 EOF
 printf "${GREEN}OK${NC}\n"
 
-# 7. Add to PATH (idempotent)
-PATH_EXPORT='export PATH="$HOME/.zeude/bin:$PATH"'
-
-# Detect shell config file
+# 7. Add to PATH (idempotent, ensures zeude is first)
+# Detect shell config file and choose appropriate PATH export syntax
 if [ -n "$ZSH_VERSION" ] || [ -f "$HOME/.zshrc" ]; then
     SHELL_RC="$HOME/.zshrc"
+    # bash/zsh: remove existing zeude from PATH and prepend fresh (handles WSL, nvm, etc.)
+    PATH_EXPORT='PATH="${PATH//:$HOME\/.zeude\/bin/}"; PATH="${PATH#$HOME/.zeude/bin:}"; export PATH="$HOME/.zeude/bin:$PATH"'
 elif [ -f "$HOME/.bashrc" ]; then
     SHELL_RC="$HOME/.bashrc"
+    PATH_EXPORT='PATH="${PATH//:$HOME\/.zeude\/bin/}"; PATH="${PATH#$HOME/.zeude/bin:}"; export PATH="$HOME/.zeude/bin:$PATH"'
 elif [ -f "$HOME/.bash_profile" ]; then
     SHELL_RC="$HOME/.bash_profile"
+    PATH_EXPORT='PATH="${PATH//:$HOME\/.zeude\/bin/}"; PATH="${PATH#$HOME/.zeude/bin:}"; export PATH="$HOME/.zeude/bin:$PATH"'
 else
     SHELL_RC="$HOME/.profile"
+    # POSIX fallback: simple prepend (no bash-specific syntax)
+    PATH_EXPORT='export PATH="$HOME/.zeude/bin:$PATH"'
 fi
 
 echo -n "Configuring shell ($SHELL_RC)... "
-if ! grep -q "zeude/bin" "$SHELL_RC" 2>/dev/null; then
-    echo "" >> "$SHELL_RC"
-    echo "# Zeude - Claude telemetry shim" >> "$SHELL_RC"
-    echo "$PATH_EXPORT" >> "$SHELL_RC"
-    printf "${GREEN}Added to PATH${NC}\n"
-else
-    printf "${YELLOW}Already configured${NC}\n"
+# Remove old zeude PATH config if exists (for upgrade)
+if grep -q "zeude/bin" "$SHELL_RC" 2>/dev/null; then
+    # Remove old config lines
+    sed -i.bak '/# Zeude - Claude telemetry shim/d' "$SHELL_RC" 2>/dev/null || \
+        sed -i '' '/# Zeude - Claude telemetry shim/d' "$SHELL_RC"
+    sed -i.bak '/\.zeude\/bin/d' "$SHELL_RC" 2>/dev/null || \
+        sed -i '' '/\.zeude\/bin/d' "$SHELL_RC"
+    rm -f "$SHELL_RC.bak" 2>/dev/null
 fi
+# Add fresh config
+echo "" >> "$SHELL_RC"
+echo "# Zeude - Claude telemetry shim (ensures PATH priority)" >> "$SHELL_RC"
+echo "$PATH_EXPORT" >> "$SHELL_RC"
+printf "${GREEN}Configured${NC}\n"
 
 # 8. Install /zeude skill for Claude Code
 SKILL_DIR="$HOME/.claude/commands"
