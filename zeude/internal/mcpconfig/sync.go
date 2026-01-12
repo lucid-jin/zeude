@@ -31,7 +31,9 @@ const (
 	// ManagedHooksFile tracks which hook files are managed by Zeude.
 	ManagedHooksFile = "managed-hooks.json"
 	// CacheTTL defines how long cached config remains valid.
-	CacheTTL = 48 * time.Hour
+	// Reduced from 48h to 5min since we now use hash-based comparison.
+	// TTL is now just a fallback - primary sync uses configVersion hash.
+	CacheTTL = 5 * time.Minute
 	// MaxResponseSize limits API response to prevent DoS (1MB).
 	MaxResponseSize = 1 << 20
 )
@@ -133,12 +135,21 @@ type Skill struct {
 	Content     string `json:"content"`
 }
 
+// ConfigHashes contains Merkle-tree style hashes for efficient sync.
+type ConfigHashes struct {
+	Root       string `json:"root"`
+	MCPServers string `json:"mcpServers"`
+	Skills     string `json:"skills"`
+	Hooks      string `json:"hooks"`
+}
+
 // ConfigResponse is the response from the config API.
 type ConfigResponse struct {
 	MCPServers    map[string]MCPServer `json:"mcpServers"`
 	Skills        []Skill              `json:"skills"`
 	Hooks         []Hook               `json:"hooks"`
-	ConfigVersion string               `json:"configVersion"`
+	Hashes        ConfigHashes         `json:"hashes"`        // Merkle-tree style hashes
+	ConfigVersion string               `json:"configVersion"` // Root hash (replaces timestamp)
 	ServerCount   int                  `json:"serverCount"`
 	SkillCount    int                  `json:"skillCount"`
 	HookCount     int                  `json:"hookCount"`
@@ -228,9 +239,14 @@ func getDashboardURL() string {
 	return config.DefaultDashboardURL
 }
 
+// ErrNotModified indicates the config hasn't changed (304 response).
+var ErrNotModified = errors.New("config not modified")
+
 // fetchConfig fetches MCP config from the dashboard API.
+// If cachedVersion is provided, sends If-None-Match header for conditional request.
+// Returns ErrNotModified if server returns 304 (config unchanged).
 // [FIX #7] Limits response size to prevent DoS.
-func fetchConfig(agentKey string) (*ConfigResponse, error) {
+func fetchConfig(agentKey string, cachedVersion string) (*ConfigResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ConfigFetchTimeout)
 	defer cancel()
 
@@ -245,13 +261,26 @@ func fetchConfig(agentKey string) (*ConfigResponse, error) {
 	req.Header.Set("User-Agent", "zeude-cli/1.0")
 	req.Header.Set("Authorization", "Bearer "+agentKey)
 
-	logDebug("fetching config from %s", url)
+	// Send If-None-Match header for conditional request (ETag support)
+	if cachedVersion != "" {
+		req.Header.Set("If-None-Match", cachedVersion)
+		logDebug("fetching config with If-None-Match: %s", cachedVersion)
+	} else {
+		logDebug("fetching config from %s", url)
+	}
+
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		logDebug("request failed: %v", err)
 		return nil, err
 	}
 	defer resp.Body.Close()
+
+	// Handle 304 Not Modified - config unchanged, use cache
+	if resp.StatusCode == http.StatusNotModified {
+		logDebug("server returned 304 Not Modified - config unchanged")
+		return nil, ErrNotModified
+	}
 
 	// Differentiate auth errors from other errors
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -335,34 +364,50 @@ func ensureZeudeDir() error {
 }
 
 // loadCachedConfig loads the cached config from disk.
-// [FIX #12] Removed dead configVersion parameter.
-func loadCachedConfig() *ConfigResponse {
+// Returns (config, isExpired). Even expired cache can be used as fallback for offline mode.
+func loadCachedConfig() (*CachedConfig, bool) {
 	cachePath, err := getCachePath()
 	if err != nil {
 		logDebug("failed to get cache path: %v", err)
-		return nil
+		return nil, false
 	}
 
 	data, err := os.ReadFile(cachePath)
 	if err != nil {
 		logDebug("no cache file: %v", err)
-		return nil
+		return nil, false
 	}
 
 	var cached CachedConfig
 	if err := json.Unmarshal(data, &cached); err != nil {
 		logDebug("failed to parse cache: %v", err)
-		return nil
+		return nil, false
 	}
 
-	// Check if cache has expired
-	if time.Now().After(cached.ExpiresAt) {
-		logDebug("cache expired at %v", cached.ExpiresAt)
-		return nil
+	// Check if cache has expired (TTL is freshness indicator, not hard cutoff)
+	isExpired := time.Now().After(cached.ExpiresAt)
+	if isExpired {
+		logDebug("cache expired at %v (will use as fallback if needed)", cached.ExpiresAt)
+	} else {
+		logDebug("loaded cached config (version: %s, expires: %v)", cached.Version, cached.ExpiresAt)
 	}
 
-	logDebug("loaded cached config (expires: %v)", cached.ExpiresAt)
-	return &cached.Config
+	return &cached, isExpired
+}
+
+// isCacheValid checks if cached config matches server version using hash comparison.
+// Returns true if cache is valid and no sync needed.
+func isCacheValid(cached *CachedConfig, serverVersion string) bool {
+	if cached == nil || serverVersion == "" {
+		return false
+	}
+	// Compare root hash (configVersion is now the root hash)
+	if cached.Version == serverVersion {
+		logDebug("cache valid: version %s matches server", serverVersion)
+		return true
+	}
+	logDebug("cache invalid: local %s != server %s", cached.Version, serverVersion)
+	return false
 }
 
 // writeFileAtomic writes data to a file atomically using temp file + rename.
@@ -1265,6 +1310,7 @@ type SyncResult struct {
 
 // Sync fetches and merges MCP configuration.
 // Returns SyncResult with user info for OTEL injection.
+// Uses Merkle-tree style hash comparison for efficient sync.
 // [FIX #1] Always call merge even with empty server list.
 // [FIX #8] Use errors.As for error type checking.
 // [FIX #14] Use WaitGroup to ensure goroutine completes before exit.
@@ -1275,27 +1321,67 @@ func Sync() SyncResult {
 		return SyncResult{NoAgentKey: true}
 	}
 
+	// Load cached config first for ETag comparison
+	// Even expired cache can be used as fallback for offline mode
+	cachedConfig, cacheExpired := loadCachedConfig()
+
 	fromCache := false
-	config, err := fetchConfig(agentKey)
+	var config *ConfigResponse
+
+	// Get cached version for If-None-Match header (ETag)
+	cachedVersion := ""
+	if cachedConfig != nil {
+		cachedVersion = cachedConfig.Version
+	}
+
+	serverConfig, err := fetchConfig(agentKey, cachedVersion)
 	if err != nil {
-		// [FIX #8] Use errors.As() for wrapped errors
-		var authErr *AuthError
-		if errors.As(err, &authErr) {
+		// Handle 304 Not Modified - config unchanged, use cached config
+		// Still run merge/install to repair local drift (e.g., user deleted ~/.claude.json)
+		// writeFileIfChanged uses bytes.Equal, so no actual I/O if files are intact
+		if errors.Is(err, ErrNotModified) {
+			logDebug("config unchanged (304), using cached config for local sync")
+			if cachedConfig != nil {
+				config = &cachedConfig.Config
+				fromCache = true
+				// Fall through to merge/install to ensure local files are correct
+			} else {
+				// 304 but no cache - shouldn't happen, but handle gracefully
+				logDebug("304 received but no cache available")
+				return SyncResult{}
+			}
+		} else if authErr := (*AuthError)(nil); errors.As(err, &authErr) {
+			// [FIX #8] Use errors.As() for wrapped errors
 			logError("access revoked (HTTP %d), clearing cache", authErr.StatusCode)
 			clearCache()
 			return SyncResult{}
+		} else {
+			// Network error - try cached config (even if expired for offline mode)
+			logDebug("fetch failed, trying cache: %v", err)
+			if cachedConfig == nil {
+				logDebug("no cache available, skipping sync")
+				return SyncResult{}
+			}
+			config = &cachedConfig.Config
+			if cacheExpired {
+				logDebug("using expired cached config (offline mode)")
+			} else {
+				logDebug("using cached config")
+			}
+			fromCache = true
 		}
-
-		// Network error - try cached config
-		logDebug("fetch failed, trying cache: %v", err)
-		config = loadCachedConfig()
-		if config == nil {
-			logDebug("no valid cache, skipping sync")
-			return SyncResult{}
-		}
-		logDebug("using cached config")
-		fromCache = true
 	} else {
+		// Config changed - use new config from server
+		config = serverConfig
+		logDebug("config updated (old: %s, new: %s)",
+			func() string {
+				if cachedConfig != nil {
+					return cachedConfig.Version
+				}
+				return "none"
+			}(),
+			serverConfig.ConfigVersion)
+
 		if err := saveCachedConfig(config); err != nil {
 			logError("failed to save cache: %v", err)
 		}

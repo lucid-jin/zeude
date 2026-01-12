@@ -1,5 +1,21 @@
 import { createServerClient } from '@/lib/supabase'
 import { rateLimit, getClientIP } from '@/lib/rate-limit'
+import { createHash } from 'crypto'
+
+// Stable hash function for deterministic hashing
+// Uses sorted keys to ensure consistent output regardless of object property order
+function stableHash(obj: unknown): string {
+  const sortedJson = JSON.stringify(obj, (_, value) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.keys(value).sort().reduce((sorted: Record<string, unknown>, key) => {
+        sorted[key] = value[key]
+        return sorted
+      }, {})
+    }
+    return value
+  })
+  return createHash('sha256').update(sortedJson).digest('hex').slice(0, 32)
+}
 
 // Agent key format: zd_ followed by 64 hex characters
 const AGENT_KEY_PATTERN = /^zd_[a-f0-9]{64}$/
@@ -81,9 +97,15 @@ export async function GET(
         .eq('status', 'active'),
     ])
 
-    const { data: servers, error: serversError } = serversResult
-    const { data: skills, error: skillsError } = skillsResult
-    const { data: hooks, error: hooksError } = hooksResult
+    let { data: servers, error: serversError } = serversResult
+    let { data: skills, error: skillsError } = skillsResult
+    let { data: hooks, error: hooksError } = hooksResult
+
+    // Sort arrays by ID for deterministic hash generation
+    // Without sorting, DB may return rows in different order causing hash mismatch
+    servers?.sort((a, b) => a.id.localeCompare(b.id))
+    skills?.sort((a, b) => a.id.localeCompare(b.id))
+    hooks?.sort((a, b) => a.id.localeCompare(b.id))
 
     if (serversError) {
       console.error('Failed to fetch MCP servers:', serversError)
@@ -168,11 +190,34 @@ export async function GET(
       env: hook.env || {},
     }))
 
+    // Compute category-level hashes for efficient sync (Merkle-tree style)
+    const mcpServersHash = stableHash(mcpServers)
+    const skillsHash = stableHash(skillsList)
+    const hooksHash = stableHash(hooksList)
+    const rootHash = stableHash({ mcpServers: mcpServersHash, skills: skillsHash, hooks: hooksHash })
+
+    // Check If-None-Match header for conditional request (ETag support)
+    const clientETag = req.headers.get('If-None-Match')
+    if (clientETag === rootHash) {
+      // Config unchanged - return 304 Not Modified (no body, saves bandwidth)
+      return new Response(null, {
+        status: 304,
+        headers: { 'ETag': rootHash },
+      })
+    }
+
     return Response.json({
       mcpServers,
       skills: skillsList,
       hooks: hooksList,
-      configVersion: new Date().toISOString(),
+      // Merkle-tree style hashes for efficient sync
+      hashes: {
+        root: rootHash,
+        mcpServers: mcpServersHash,
+        skills: skillsHash,
+        hooks: hooksHash,
+      },
+      configVersion: rootHash,  // Root hash as version (replaces timestamp)
       serverCount: applicableServers.length,
       skillCount: skillsList.length,
       hookCount: hooksList.length,
@@ -180,6 +225,8 @@ export async function GET(
       userId: user.id,  // Supabase UUID - used to match ClickHouse data with Supabase
       userEmail: user.email,
       team: user.team || 'default',
+    }, {
+      headers: { 'ETag': rootHash },
     })
   } catch (err) {
     console.error('Config fetch error:', err)
