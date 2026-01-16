@@ -13,11 +13,19 @@ interface PromptPayload {
   // Optional: client can explicitly specify prompt type
   promptType?: 'natural' | 'skill' | 'command' | 'agent'
   invokedName?: string
+  // Optional: client-generated UUID for tracking updates
+  promptId?: string
 }
 
 // Detect prompt type from text (e.g., /skill-name, /command)
 // Pattern: starts with / followed by alphanumeric, dashes, underscores, or colons
 const SKILL_PATTERN = /^\/([a-zA-Z0-9_:-]+)/
+
+// Validate UUID format (RFC 4122)
+function isValidUUID(uuid: string): boolean {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  return uuidRegex.test(uuid)
+}
 
 function detectPromptType(prompt: string): { promptType: string; invokedName: string } {
   const trimmed = prompt.trim()
@@ -53,7 +61,7 @@ export async function POST(req: Request) {
     }
 
     // Rate limiting: 60 prompts per minute per agent key
-    const rateLimitResult = rateLimit(`prompt:${agentKey}`, { limit: 60, windowMs: 60 * 1000 })
+    const rateLimitResult = rateLimit(`prompt:create:${agentKey}`, { limit: 60, windowMs: 60 * 1000 })
 
     if (!rateLimitResult.success) {
       return Response.json(
@@ -93,6 +101,11 @@ export async function POST(req: Request) {
       return Response.json({ error: 'Prompt is required' }, { status: 400 })
     }
 
+    // Validate promptId format if provided
+    if (body.promptId && !isValidUUID(body.promptId)) {
+      return Response.json({ error: 'Invalid prompt_id format' }, { status: 400 })
+    }
+
     // Detect prompt type (skill/command/agent/natural)
     // Client can override with explicit promptType/invokedName
     const detected = detectPromptType(body.prompt)
@@ -103,6 +116,7 @@ export async function POST(req: Request) {
     await clickhouse.insert({
       table: 'ai_prompts',
       values: [{
+        prompt_id: body.promptId,  // Use client-provided UUID if available
         session_id: body.sessionId || '',
         user_id: user.id,  // Primary identifier (works for Bedrock users too)
         user_email: user.email || '',  // May be empty for Bedrock users
@@ -118,7 +132,7 @@ export async function POST(req: Request) {
       format: 'JSONEachRow',
     })
 
-    return Response.json({ success: true, stored: true })
+    return Response.json({ success: true, stored: true, prompt_id: body.promptId })
   } catch (err) {
     console.error('Prompt ingestion error:', err)
     return Response.json({ error: 'Internal server error' }, { status: 500 })
