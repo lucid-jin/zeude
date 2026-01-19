@@ -1,20 +1,32 @@
 import { getClickHouseClient } from '@/lib/clickhouse'
 import { createServerClient } from '@/lib/supabase'
 import { rateLimit } from '@/lib/rate-limit'
-
-// Agent key format: zd_ followed by 64 hex characters
-const AGENT_KEY_PATTERN = /^zd_[a-f0-9]{64}$/
-
-// Validate UUID format (RFC 4122)
-function isValidUUID(uuid: string): boolean {
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-  return uuidRegex.test(uuid)
-}
+import {
+  AGENT_KEY_PATTERN,
+  isValidUUID,
+  isValidPromptType,
+  type PromptType,
+} from '@/lib/prompt-utils'
 
 // PATCH payload for updating prompt_type and invoked_name
 interface PatchPayload {
-  prompt_type?: 'natural' | 'skill' | 'command' | 'agent' | 'mcp_tool'
+  prompt_type?: PromptType
   invoked_name?: string
+}
+
+// Existing prompt structure from ClickHouse
+interface ExistingPrompt {
+  prompt_id: string
+  session_id: string
+  user_id: string
+  user_email: string
+  team: string
+  prompt_text: string
+  prompt_length: number
+  prompt_type: string
+  invoked_name: string
+  project_path: string
+  working_directory: string
 }
 
 // PATCH: Update prompt_type and invoked_name for an existing prompt
@@ -79,11 +91,21 @@ export async function PATCH(
       return Response.json({ error: 'Nothing to update' }, { status: 400 })
     }
 
-    // Check if prompt exists for this user
+    // Validate prompt_type if provided
+    if (body.prompt_type && !isValidPromptType(body.prompt_type)) {
+      return Response.json({ error: 'Invalid prompt_type' }, { status: 400 })
+    }
+
+    // Fetch existing prompt data (need all fields for append-only pattern)
     const existingPrompt = await clickhouse.query({
       query: `
-        SELECT prompt_id FROM ai_prompts
+        SELECT
+          prompt_id, session_id, user_id, user_email, team,
+          prompt_text, prompt_length, prompt_type, invoked_name,
+          project_path, working_directory
+        FROM ai_prompts
         WHERE prompt_id = {promptId:String} AND user_id = {userId:String}
+        ORDER BY timestamp DESC
         LIMIT 1
       `,
       query_params: {
@@ -93,40 +115,32 @@ export async function PATCH(
       format: 'JSONEachRow',
     })
 
-    const results = await existingPrompt.json<{ prompt_id: string }[]>()
+    const results = await existingPrompt.json() as ExistingPrompt[]
     if (!results || results.length === 0) {
       return Response.json({ error: 'Prompt not found' }, { status: 404 })
     }
 
-    // Build UPDATE query parts
-    const updates: string[] = []
-    const queryParams: Record<string, string> = {
-      promptId,
-      userId: user.id,
-    }
+    const existing = results[0]
 
-    if (body.prompt_type) {
-      const validTypes = ['natural', 'skill', 'command', 'agent', 'mcp_tool']
-      if (!validTypes.includes(body.prompt_type)) {
-        return Response.json({ error: 'Invalid prompt_type' }, { status: 400 })
-      }
-      updates.push('prompt_type = {promptType:String}')
-      queryParams.promptType = body.prompt_type
-    }
-
-    if (body.invoked_name !== undefined) {
-      updates.push('invoked_name = {invokedName:String}')
-      queryParams.invokedName = body.invoked_name
-    }
-
-    // Execute UPDATE using ClickHouse ALTER TABLE with proper parameterization
-    await clickhouse.command({
-      query: `
-        ALTER TABLE ai_prompts
-        UPDATE ${updates.join(', ')}
-        WHERE prompt_id = {promptId:String} AND user_id = {userId:String}
-      `,
-      query_params: queryParams,
+    // Insert new row with updated fields (append-only pattern for ClickHouse)
+    // Use ReplacingMergeTree with ORDER BY prompt_id to deduplicate by latest timestamp
+    await clickhouse.insert({
+      table: 'ai_prompts',
+      values: [{
+        prompt_id: existing.prompt_id,
+        session_id: existing.session_id,
+        user_id: existing.user_id,
+        user_email: existing.user_email,
+        team: existing.team,
+        timestamp: new Date().toISOString(),  // New timestamp for deduplication
+        prompt_text: existing.prompt_text,
+        prompt_length: existing.prompt_length,
+        prompt_type: body.prompt_type || existing.prompt_type,
+        invoked_name: body.invoked_name !== undefined ? body.invoked_name : existing.invoked_name,
+        project_path: existing.project_path,
+        working_directory: existing.working_directory,
+      }],
+      format: 'JSONEachRow',
     })
 
     return Response.json({ success: true, updated: true })

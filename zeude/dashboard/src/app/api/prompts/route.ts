@@ -1,9 +1,13 @@
 import { getClickHouseClient } from '@/lib/clickhouse'
 import { createServerClient } from '@/lib/supabase'
 import { rateLimit } from '@/lib/rate-limit'
-
-// Agent key format: zd_ followed by 64 hex characters
-const AGENT_KEY_PATTERN = /^zd_[a-f0-9]{64}$/
+import {
+  AGENT_KEY_PATTERN,
+  isValidUUID,
+  generateUUID,
+  detectPromptType,
+  type PromptType,
+} from '@/lib/prompt-utils'
 
 interface PromptPayload {
   sessionId: string
@@ -11,42 +15,10 @@ interface PromptPayload {
   cwd?: string
   timestamp?: string
   // Optional: client can explicitly specify prompt type
-  promptType?: 'natural' | 'skill' | 'command' | 'agent'
+  promptType?: PromptType
   invokedName?: string
   // Optional: client-generated UUID for tracking updates
   promptId?: string
-}
-
-// Detect prompt type from text (e.g., /skill-name, /command)
-// Pattern: starts with / followed by alphanumeric, dashes, underscores, or colons
-const SKILL_PATTERN = /^\/([a-zA-Z0-9_:-]+)/
-
-// Validate UUID format (RFC 4122)
-function isValidUUID(uuid: string): boolean {
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-  return uuidRegex.test(uuid)
-}
-
-function detectPromptType(prompt: string): { promptType: string; invokedName: string } {
-  const trimmed = prompt.trim()
-  const match = trimmed.match(SKILL_PATTERN)
-
-  if (match) {
-    const name = match[1]
-    // Skills with colons (e.g., /bmad:workflow) or specific prefixes
-    if (name.includes(':')) {
-      return { promptType: 'skill', invokedName: name }
-    }
-    // Built-in commands (help, clear, etc.) - these are not tracked as skills
-    const builtinCommands = ['help', 'clear', 'compact', 'config', 'cost', 'doctor', 'init', 'login', 'logout', 'memory', 'model', 'permissions', 'review', 'status', 'tasks', 'vim']
-    if (builtinCommands.includes(name.toLowerCase())) {
-      return { promptType: 'command', invokedName: name }
-    }
-    // Assume other /xxx patterns are skills
-    return { promptType: 'skill', invokedName: name }
-  }
-
-  return { promptType: 'natural', invokedName: '' }
 }
 
 // POST: Receive prompt from CLI hook
@@ -112,11 +84,14 @@ export async function POST(req: Request) {
     const promptType = body.promptType || detected.promptType
     const invokedName = body.invokedName || detected.invokedName
 
+    // Generate server-side UUID if client didn't provide one
+    const promptId = body.promptId || generateUUID()
+
     // Insert into ClickHouse
     await clickhouse.insert({
       table: 'ai_prompts',
       values: [{
-        prompt_id: body.promptId,  // Use client-provided UUID if available
+        prompt_id: promptId,  // Use client-provided UUID or server-generated fallback
         session_id: body.sessionId || '',
         user_id: user.id,  // Primary identifier (works for Bedrock users too)
         user_email: user.email || '',  // May be empty for Bedrock users
@@ -132,7 +107,7 @@ export async function POST(req: Request) {
       format: 'JSONEachRow',
     })
 
-    return Response.json({ success: true, stored: true, prompt_id: body.promptId })
+    return Response.json({ success: true, stored: true, prompt_id: promptId })
   } catch (err) {
     console.error('Prompt ingestion error:', err)
     return Response.json({ error: 'Internal server error' }, { status: 500 })

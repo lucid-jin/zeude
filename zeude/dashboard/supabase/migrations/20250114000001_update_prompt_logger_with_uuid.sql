@@ -148,7 +148,7 @@ if [[ "$TOOL_NAME" == "/"* ]]; then
   # Tool name starts with /, it''s a skill/command/agent
   TOOL_NAME_CLEAN=$(echo "$TOOL_NAME" | sed ''s/^\\///'')
 
-  # Check if it''s a built-in command
+  # Check if it''s a built-in command (synced with @/lib/prompt-utils.ts BUILTIN_COMMANDS)
   BUILTIN_COMMANDS=''help clear compact config cost doctor init login logout memory model permissions review status tasks vim''
   if echo "$BUILTIN_COMMANDS" | grep -qw "$TOOL_NAME_CLEAN"; then
     PROMPT_TYPE="command"
