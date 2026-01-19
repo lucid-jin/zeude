@@ -144,7 +144,16 @@ fi
 PROMPT_TYPE="skill"
 TOOL_NAME_CLEAN="$TOOL_NAME"
 
-if [[ "$TOOL_NAME" == "/"* ]]; then
+if [[ "$TOOL_NAME" == "Skill" ]]; then
+  # Skill tool invoked by Claude (e.g., user said "clarify my requirements")
+  # Extract skill name from tool_input.skill
+  SKILL_NAME=$(echo "$INPUT" | jq -r ''.tool_input.skill // empty'')
+  if [ -z "$SKILL_NAME" ]; then
+    exit 0  # No skill name found
+  fi
+  PROMPT_TYPE="skill"
+  TOOL_NAME_CLEAN="$SKILL_NAME"
+elif [[ "$TOOL_NAME" == "/"* ]]; then
   # Tool name starts with /, it''s a skill/command/agent
   TOOL_NAME_CLEAN=$(echo "$TOOL_NAME" | sed ''s/^\\///'')
 
