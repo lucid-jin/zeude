@@ -209,7 +209,11 @@ exit 0',
 
 ## Migration 2: Skill Suggester
 
-> LLM 기반 스킬 자동 추천
+> LLM 기반 스킬 자동 추천 (서버 프록시 방식)
+
+**변경사항**: OpenRouter 직접 호출 → Zeude API 프록시
+- 로컬에 API 키 노출 없음
+- 서버에서 OPENROUTER_API_KEY 관리
 
 ```sql
 INSERT INTO zeude_hooks (
@@ -225,14 +229,15 @@ INSERT INTO zeude_hooks (
 ) VALUES (
   'Skill Suggester',
   'UserPromptSubmit',
-  'Analyzes prompts and suggests matching skills using LLM. Auto-executes on high confidence single match.',
+  'Analyzes prompts and suggests matching skills via server proxy. Auto-executes on high confidence single match.',
   E'#!/bin/bash
-# Skill Suggester Hook - LLM-based skill recommendation
+# Skill Suggester Hook - Suggests skills based on prompt analysis
+# Uses Zeude API proxy for LLM analysis (no local API key needed)
 # Cross-platform: macOS, Linux, Windows (Git Bash)
 #
 # Behavior:
 # - confidence >= 0.7 & 1 match: Auto-prepend skill command
-# - confidence >= 0.7 & 2-4 matches: Output suggestion for Claude
+# - confidence >= 0.7 & 2-4 matches: Output suggestion for Claude to present
 # - confidence < 0.7 or 0 matches: Pass through unchanged
 
 INPUT=$(cat)
@@ -248,7 +253,8 @@ if [ ${#PROMPT_TEXT} -lt 5 ]; then
   exit 0
 fi
 
-if [ -z "$OPENROUTER_API_KEY" ]; then
+# Check for Zeude API configuration
+if [ -z "$ZEUDE_API_URL" ] || [ -z "$ZEUDE_AGENT_KEY" ]; then
   echo "$PROMPT_TEXT"
   exit 0
 fi
@@ -288,9 +294,7 @@ get_file_age() {
   local file="$1"
   local now=$(date +%s)
   local mtime
-  # Try macOS syntax
   mtime=$(stat -f %m "$file" 2>/dev/null) || \
-  # Try Linux/Git Bash syntax
   mtime=$(stat -c %Y "$file" 2>/dev/null) || \
   mtime=0
   echo $((now - mtime))
@@ -313,52 +317,33 @@ else
 fi
 
 # ============================================================================
-# LLM Analysis
+# LLM Analysis via Zeude API Proxy
 # ============================================================================
 
 PROMPT_ESCAPED=$(echo "$PROMPT_TEXT" | jq -Rs ''.'')
 
-LLM_PAYLOAD=$(cat <<EOFPAYLOAD
+API_PAYLOAD=$(cat <<EOFPAYLOAD
 {
-  "model": "x-ai/grok-code-fast-1",
-  "messages": [
-    {
-      "role": "system",
-      "content": "You analyze user prompts and match them to available CLI skills/commands. Return JSON only, no explanation.\\n\\nRules:\\n1. Only suggest skills that clearly match the user intent\\n2. Confidence 0.0-1.0 (0.7+ threshold for suggestion)\\n3. Max 4 matches\\n4. Return empty matches array if no good fit"
-    },
-    {
-      "role": "user",
-      "content": "User prompt: $PROMPT_ESCAPED\\n\\nAvailable skills:\\n$SKILLS_JSON\\n\\nReturn JSON: {\\\"matches\\\": [{\\\"skill\\\": \\\"name\\\", \\\"confidence\\\": 0.85}]}"
-    }
-  ],
-  "temperature": 0,
-  "max_tokens": 200
+  "prompt": $PROMPT_ESCAPED,
+  "skills": $SKILLS_JSON
 }
 EOFPAYLOAD
 )
 
-RESPONSE=$(curl -s --max-time 5 "https://openrouter.ai/api/v1/chat/completions" \
-  -H "Authorization: Bearer $OPENROUTER_API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "HTTP-Referer: https://zeude.zep.us" \
-  -d "$LLM_PAYLOAD" 2>/dev/null)
+# Call Zeude API proxy (server handles OpenRouter)
+RESPONSE=$(curl -s --max-time 5 "${ZEUDE_API_URL}/api/skill-suggest" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer $ZEUDE_AGENT_KEY" \\
+  -d "$API_PAYLOAD" 2>/dev/null)
 
-CONTENT=$(echo "$RESPONSE" | jq -r ''.choices[0].message.content // empty'' 2>/dev/null)
-
-if [ -z "$CONTENT" ]; then
-  echo "$PROMPT_TEXT"
-  exit 0
-fi
-
-MATCHES_JSON=$(echo "$CONTENT" | sed ''s/```json//g; s/```//g'' | jq -r ''.matches // empty'' 2>/dev/null)
+MATCHES_JSON=$(echo "$RESPONSE" | jq -r ''.matches // empty'' 2>/dev/null)
 
 if [ -z "$MATCHES_JSON" ] || [ "$MATCHES_JSON" = "null" ] || [ "$MATCHES_JSON" = "[]" ]; then
   echo "$PROMPT_TEXT"
   exit 0
 fi
 
-HIGH_CONF_MATCHES=$(echo "$MATCHES_JSON" | jq ''[.[] | select(.confidence >= 0.7)]'' 2>/dev/null)
-MATCH_COUNT=$(echo "$HIGH_CONF_MATCHES" | jq ''length'' 2>/dev/null || echo 0)
+MATCH_COUNT=$(echo "$MATCHES_JSON" | jq ''length'' 2>/dev/null || echo 0)
 
 if [ "$MATCH_COUNT" -eq 0 ]; then
   echo "$PROMPT_TEXT"
@@ -366,25 +351,23 @@ if [ "$MATCH_COUNT" -eq 0 ]; then
 fi
 
 if [ "$MATCH_COUNT" -eq 1 ]; then
-  SKILL_NAME=$(echo "$HIGH_CONF_MATCHES" | jq -r ''.[0].skill'')
-  CONFIDENCE=$(echo "$HIGH_CONF_MATCHES" | jq -r ''.[0].confidence'')
+  SKILL_NAME=$(echo "$MATCHES_JSON" | jq -r ''.[0].skill'')
+  CONFIDENCE=$(echo "$MATCHES_JSON" | jq -r ''.[0].confidence'')
 
   echo "/$SKILL_NAME $PROMPT_TEXT"
 
-  if [ -n "$ZEUDE_API_URL" ] && [ -n "$ZEUDE_AGENT_KEY" ]; then
-    curl -s -X POST "${ZEUDE_API_URL}/api/skill-suggestions" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ZEUDE_AGENT_KEY" \
-      -d "{\"prompt\":$PROMPT_ESCAPED,\"suggested_skill\":\"$SKILL_NAME\",\"confidence\":$CONFIDENCE,\"auto_executed\":true}" \
-      >> "$HOME/.zeude/logs/skill-suggester.log" 2>&1 &
-  fi
+  curl -s -X POST "${ZEUDE_API_URL}/api/skill-suggestions" \\
+    -H "Content-Type: application/json" \\
+    -H "Authorization: Bearer $ZEUDE_AGENT_KEY" \\
+    -d "{\"prompt\":$PROMPT_ESCAPED,\"suggested_skill\":\"$SKILL_NAME\",\"confidence\":$CONFIDENCE,\"auto_executed\":true}" \\
+    >> "$HOME/.zeude/logs/skill-suggester.log" 2>&1 &
   exit 0
 fi
 
 SUGGESTIONS=""
 for i in $(seq 0 $((MATCH_COUNT > 4 ? 3 : MATCH_COUNT - 1))); do
-  SKILL=$(echo "$HIGH_CONF_MATCHES" | jq -r ".[$i].skill")
-  CONF=$(echo "$HIGH_CONF_MATCHES" | jq -r ".[$i].confidence")
+  SKILL=$(echo "$MATCHES_JSON" | jq -r ".[$i].skill")
+  CONF=$(echo "$MATCHES_JSON" | jq -r ".[$i].confidence")
   SUGGESTIONS="$SUGGESTIONS- /$SKILL (confidence: $CONF)\\n"
 done
 
@@ -402,7 +385,7 @@ exit 0',
   'bash',
   true,
   '{}',
-  '{"OPENROUTER_API_KEY": "", "ZEUDE_API_URL": "", "ZEUDE_AGENT_KEY": ""}'::jsonb,
+  '{"ZEUDE_API_URL": "", "ZEUDE_AGENT_KEY": ""}'::jsonb,
   'active'
 );
 ```
@@ -460,6 +443,21 @@ TTL toDateTime(timestamp) + toIntervalDay(90);
   - macOS: `brew install jq`
   - Linux: `apt install jq` / `yum install jq`
   - Windows: `choco install jq` 또는 [GitHub Releases](https://github.com/stedolan/jq/releases)
+
+---
+
+## Dashboard API 배포 필요
+
+> 훅이 호출하는 API 엔드포인트
+
+| 엔드포인트 | 용도 |
+|------------|------|
+| `POST /api/prompts` | 프롬프트 로깅 |
+| `PATCH /api/prompts/[id]` | 스킬 타입 업데이트 |
+| `POST /api/skill-suggest` | LLM 프록시 (OpenRouter) |
+| `POST /api/skill-suggestions` | 스킬 제안 로깅 |
+
+**서버 환경변수 필요**: `OPENROUTER_API_KEY` (skill-suggest 프록시용)
 
 ---
 

@@ -1,6 +1,6 @@
 -- Skill Suggester Hook
 -- Analyzes user prompts and suggests/auto-executes matching skills
--- Uses x-ai/grok-code-fast-1 via OpenRouter for fast analysis
+-- Uses Zeude API proxy for LLM analysis (server-side OpenRouter)
 
 -- ============================================================================
 -- ClickHouse Table (run manually on ClickHouse)
@@ -41,10 +41,11 @@ INSERT INTO zeude_hooks (
 ) VALUES (
   'Skill Suggester',
   'UserPromptSubmit',
-  'Analyzes prompts and suggests matching skills using LLM. Auto-executes on high confidence single match.',
+  'Analyzes prompts and suggests matching skills via server proxy. Auto-executes on high confidence single match.',
   E'#!/bin/bash
 # Skill Suggester Hook - Suggests skills based on prompt analysis
-# Uses x-ai/grok-code-fast-1 via OpenRouter for fast inference
+# Uses Zeude API proxy for LLM analysis (no local API key needed)
+# Cross-platform: macOS, Linux, Windows (Git Bash)
 #
 # Behavior:
 # - confidence >= 0.7 & 1 match: Auto-prepend skill command
@@ -67,8 +68,8 @@ if [ ${#PROMPT_TEXT} -lt 5 ]; then
   exit 0
 fi
 
-# Check for OpenRouter API key
-if [ -z "$OPENROUTER_API_KEY" ]; then
+# Check for Zeude API configuration
+if [ -z "$ZEUDE_API_URL" ] || [ -z "$ZEUDE_AGENT_KEY" ]; then
   echo "$PROMPT_TEXT"
   exit 0
 fi
@@ -106,10 +107,22 @@ get_skills() {
   echo "[$skills]"
 }
 
-# Check cache validity
+# Cross-platform file age check
+get_file_age() {
+  local file="$1"
+  local now=$(date +%s)
+  local mtime
+  # Try macOS syntax
+  mtime=$(stat -f %m "$file" 2>/dev/null) || \
+  # Try Linux/Git Bash syntax
+  mtime=$(stat -c %Y "$file" 2>/dev/null) || \
+  mtime=0
+  echo $((now - mtime))
+}
+
 use_cache=false
 if [ -f "$SKILLS_CACHE" ]; then
-  cache_age=$(($(date +%s) - $(stat -f %m "$SKILLS_CACHE" 2>/dev/null || stat -c %Y "$SKILLS_CACHE" 2>/dev/null || echo 0)))
+  cache_age=$(get_file_age "$SKILLS_CACHE")
   if [ "$cache_age" -lt "$SKILLS_CACHE_TTL" ]; then
     use_cache=true
   fi
@@ -124,51 +137,29 @@ else
 fi
 
 # ============================================================================
-# LLM Analysis - Call grok-code-fast-1 via OpenRouter
+# LLM Analysis via Zeude API Proxy
 # ============================================================================
 
 # Escape prompt for JSON
 PROMPT_ESCAPED=$(echo "$PROMPT_TEXT" | jq -Rs ''.'')
 
-# Build the LLM request
-LLM_PAYLOAD=$(cat <<EOFPAYLOAD
+# Build API request payload
+API_PAYLOAD=$(cat <<EOFPAYLOAD
 {
-  "model": "x-ai/grok-code-fast-1",
-  "messages": [
-    {
-      "role": "system",
-      "content": "You analyze user prompts and match them to available CLI skills/commands. Return JSON only, no explanation.\\n\\nRules:\\n1. Only suggest skills that clearly match the user intent\\n2. Confidence 0.0-1.0 (0.7+ threshold for suggestion)\\n3. Max 4 matches\\n4. Return empty matches array if no good fit"
-    },
-    {
-      "role": "user",
-      "content": "User prompt: $PROMPT_ESCAPED\\n\\nAvailable skills:\\n$SKILLS_JSON\\n\\nReturn JSON: {\\\"matches\\\": [{\\\"skill\\\": \\\"name\\\", \\\"confidence\\\": 0.85}]}"
-    }
-  ],
-  "temperature": 0,
-  "max_tokens": 200
+  "prompt": $PROMPT_ESCAPED,
+  "skills": $SKILLS_JSON
 }
 EOFPAYLOAD
 )
 
-# Call OpenRouter API
-RESPONSE=$(curl -s --max-time 5 "https://openrouter.ai/api/v1/chat/completions" \
-  -H "Authorization: Bearer $OPENROUTER_API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "HTTP-Referer: https://zeude.zep.us" \
-  -d "$LLM_PAYLOAD" 2>/dev/null)
+# Call Zeude API proxy (server handles OpenRouter)
+RESPONSE=$(curl -s --max-time 5 "${ZEUDE_API_URL}/api/skill-suggest" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer $ZEUDE_AGENT_KEY" \\
+  -d "$API_PAYLOAD" 2>/dev/null)
 
-# Extract content from response
-CONTENT=$(echo "$RESPONSE" | jq -r ''.choices[0].message.content // empty'' 2>/dev/null)
-
-if [ -z "$CONTENT" ]; then
-  # LLM call failed, pass through original prompt
-  echo "$PROMPT_TEXT"
-  exit 0
-fi
-
-# Parse matches from LLM response
-# Handle both raw JSON and markdown-wrapped JSON
-MATCHES_JSON=$(echo "$CONTENT" | sed ''s/```json//g; s/```//g'' | jq -r ''.matches // empty'' 2>/dev/null)
+# Extract matches from response
+MATCHES_JSON=$(echo "$RESPONSE" | jq -r ''.matches // empty'' 2>/dev/null)
 
 if [ -z "$MATCHES_JSON" ] || [ "$MATCHES_JSON" = "null" ] || [ "$MATCHES_JSON" = "[]" ]; then
   # No matches, pass through
@@ -176,47 +167,40 @@ if [ -z "$MATCHES_JSON" ] || [ "$MATCHES_JSON" = "null" ] || [ "$MATCHES_JSON" =
   exit 0
 fi
 
-# Count matches with confidence >= 0.7
-HIGH_CONF_MATCHES=$(echo "$MATCHES_JSON" | jq ''[.[] | select(.confidence >= 0.7)]'' 2>/dev/null)
-MATCH_COUNT=$(echo "$HIGH_CONF_MATCHES" | jq ''length'' 2>/dev/null || echo 0)
+# Count matches
+MATCH_COUNT=$(echo "$MATCHES_JSON" | jq ''length'' 2>/dev/null || echo 0)
 
 if [ "$MATCH_COUNT" -eq 0 ]; then
-  # No high confidence matches
   echo "$PROMPT_TEXT"
   exit 0
 fi
 
 if [ "$MATCH_COUNT" -eq 1 ]; then
   # Single high confidence match - auto-execute by prepending skill command
-  SKILL_NAME=$(echo "$HIGH_CONF_MATCHES" | jq -r ''.[0].skill'')
-  CONFIDENCE=$(echo "$HIGH_CONF_MATCHES" | jq -r ''.[0].confidence'')
+  SKILL_NAME=$(echo "$MATCHES_JSON" | jq -r ''.[0].skill'')
+  CONFIDENCE=$(echo "$MATCHES_JSON" | jq -r ''.[0].confidence'')
 
   # Output modified prompt with skill prepended
-  # This will trigger the skill execution flow
   echo "/$SKILL_NAME $PROMPT_TEXT"
 
   # Log the suggestion (async)
-  if [ -n "$ZEUDE_API_URL" ] && [ -n "$ZEUDE_AGENT_KEY" ]; then
-    curl -s -X POST "${ZEUDE_API_URL}/api/skill-suggestions" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ZEUDE_AGENT_KEY" \
-      -d "{\"prompt\":$PROMPT_ESCAPED,\"suggested_skill\":\"$SKILL_NAME\",\"confidence\":$CONFIDENCE,\"auto_executed\":true}" \
-      >> "$HOME/.zeude/logs/skill-suggester.log" 2>&1 &
-  fi
+  curl -s -X POST "${ZEUDE_API_URL}/api/skill-suggestions" \\
+    -H "Content-Type: application/json" \\
+    -H "Authorization: Bearer $ZEUDE_AGENT_KEY" \\
+    -d "{\"prompt\":$PROMPT_ESCAPED,\"suggested_skill\":\"$SKILL_NAME\",\"confidence\":$CONFIDENCE,\"auto_executed\":true}" \\
+    >> "$HOME/.zeude/logs/skill-suggester.log" 2>&1 &
   exit 0
 fi
 
 # Multiple matches (2-4) - output suggestion message for Claude to present
-# Format as a special marker that Claude''s system prompt can recognize
 SUGGESTIONS=""
 for i in $(seq 0 $((MATCH_COUNT > 4 ? 3 : MATCH_COUNT - 1))); do
-  SKILL=$(echo "$HIGH_CONF_MATCHES" | jq -r ".[$i].skill")
-  CONF=$(echo "$HIGH_CONF_MATCHES" | jq -r ".[$i].confidence")
+  SKILL=$(echo "$MATCHES_JSON" | jq -r ".[$i].skill")
+  CONF=$(echo "$MATCHES_JSON" | jq -r ".[$i].confidence")
   SUGGESTIONS="$SUGGESTIONS- /$SKILL (confidence: $CONF)\\n"
 done
 
 # Output original prompt with skill suggestions as a hint
-# Claude will see this and can use AskUserQuestion to let user choose
 cat <<EOF
 $PROMPT_TEXT
 
@@ -231,8 +215,8 @@ exit 0',
   'bash',
   true,
   '{}',
-  '{"OPENROUTER_API_KEY": "", "ZEUDE_API_URL": "", "ZEUDE_AGENT_KEY": ""}'::jsonb,
+  '{"ZEUDE_API_URL": "", "ZEUDE_AGENT_KEY": ""}'::jsonb,
   'active'
 );
 
-COMMENT ON MIGRATION IS 'Add Skill Suggester hook for intelligent skill recommendation based on prompt analysis';
+COMMENT ON MIGRATION IS 'Add Skill Suggester hook using server proxy for LLM analysis';
