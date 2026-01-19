@@ -314,6 +314,7 @@ export interface SkillUsageTrend {
   skill: number
   command: number
   agent: number
+  mcp_tool: number
 }
 
 // Get prompt type distribution for a user
@@ -377,7 +378,7 @@ async function _getUserTopSkills(
       FROM ai_prompts
       WHERE ${clause}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
-        AND prompt_type IN ('skill', 'command', 'agent')
+        AND prompt_type IN ('skill', 'command', 'agent', 'mcp_tool')
         AND invoked_name != ''
       GROUP BY invoked_name
       ORDER BY count DESC
@@ -460,7 +461,7 @@ async function _getTeamTopSkills(
       FROM ai_prompts
       WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
-        AND prompt_type IN ('skill', 'command', 'agent')
+        AND prompt_type IN ('skill', 'command', 'agent', 'mcp_tool')
         AND invoked_name != ''
       GROUP BY invoked_name
       ORDER BY count DESC
@@ -500,7 +501,8 @@ async function _getSkillUsageTrend(
         countIf(prompt_type = 'natural' OR prompt_type = '') as natural,
         countIf(prompt_type = 'skill') as skill,
         countIf(prompt_type = 'command') as command,
-        countIf(prompt_type = 'agent') as agent
+        countIf(prompt_type = 'agent') as agent,
+        countIf(prompt_type = 'mcp_tool') as mcp_tool
       FROM ai_prompts
       WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
@@ -511,13 +513,14 @@ async function _getSkillUsageTrend(
     format: 'JSONEachRow',
   })
 
-  const data = await result.json() as { date: string; natural: string; skill: string; command: string; agent: string }[]
+  const data = await result.json() as { date: string; natural: string; skill: string; command: string; agent: string; mcp_tool: string }[]
   return data.map(row => ({
     date: row.date,
     natural: parseInt(row.natural),
     skill: parseInt(row.skill),
     command: parseInt(row.command),
-    agent: parseInt(row.agent)
+    agent: parseInt(row.agent),
+    mcp_tool: parseInt(row.mcp_tool)
   }))
 }
 
@@ -540,7 +543,7 @@ async function _getSkillAdoptionRate(
     query: `
       SELECT
         count(DISTINCT user_id) as total_users,
-        count(DISTINCT CASE WHEN prompt_type IN ('skill', 'command', 'agent') THEN user_id END) as skill_users
+        count(DISTINCT CASE WHEN prompt_type IN ('skill', 'command', 'agent', 'mcp_tool') THEN user_id END) as skill_users
       FROM ai_prompts
       WHERE ${teamFilter}
         AND timestamp >= now() - INTERVAL {days:UInt32} DAY
