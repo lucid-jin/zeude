@@ -42,18 +42,29 @@ fi
 # Clean up old temp file from previous session (use session-specific file)
 rm -f "$HOME/.zeude/tmp/prompt_${SESSION_ID}.id"
 
-# Generate UUID client-side (macOS/Linux standard)
-PROMPT_ID=$(uuidgen)
-if [ -z "$PROMPT_ID" ]; then
-  # Fallback for systems without uuidgen - try /proc first
-  PROMPT_ID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)
-  if [ -z "$PROMPT_ID" ]; then
-    # Pure bash UUID generation (RFC 4122 v4 compliant format)
-    PROMPT_ID=$(printf ''%04x%04x-%04x-%04x-%04x-%04x%04x%04x'' \
-      $RANDOM $RANDOM $RANDOM $((RANDOM & 0x0fff | 0x4000)) \
-      $((RANDOM & 0x3fff | 0x8000)) $RANDOM $RANDOM $RANDOM)
+# Cross-platform UUID generation (macOS, Linux, Windows Git Bash)
+generate_uuid() {
+  # Try uuidgen (macOS, some Linux)
+  if command -v uuidgen &> /dev/null; then
+    uuidgen | tr ''[:upper:]'' ''[:lower:]''
+    return
   fi
-fi
+  # Try /proc (Linux)
+  if [ -f /proc/sys/kernel/random/uuid ]; then
+    cat /proc/sys/kernel/random/uuid
+    return
+  fi
+  # Try PowerShell (Windows)
+  if command -v powershell.exe &> /dev/null; then
+    powershell.exe -Command "[guid]::NewGuid().ToString()" 2>/dev/null | tr -d ''\\r''
+    return
+  fi
+  # Pure bash fallback (works everywhere)
+  printf ''%04x%04x-%04x-%04x-%04x-%04x%04x%04x'' \
+    $RANDOM $RANDOM $RANDOM $((RANDOM & 0x0fff | 0x4000)) \
+    $((RANDOM & 0x3fff | 0x8000)) $RANDOM $RANDOM $RANDOM
+}
+PROMPT_ID=$(generate_uuid)
 
 # Store prompt_id for PostToolUse hook (session-specific to avoid race conditions)
 mkdir -p "$HOME/.zeude/tmp"
