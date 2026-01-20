@@ -1,3 +1,10 @@
+/**
+ * @deprecated This API is replaced by the Skill Hint hook which uses local skill-rules.json
+ * The hook reads ~/.claude/skill-rules.json (synced via zeude sync) and adds hints directly
+ * without any network calls, achieving ~50ms latency vs 350ms-4s here.
+ *
+ * This endpoint remains for backward compatibility but will be removed in a future version.
+ */
 import { createServerClient } from '@/lib/supabase'
 import { rateLimit } from '@/lib/rate-limit'
 import { AGENT_KEY_PATTERN } from '@/lib/prompt-utils'
@@ -18,6 +25,62 @@ interface OpenRouterResponse {
       content?: string
     }
   }>
+}
+
+// Keyword patterns for fast matching (no LLM needed)
+const SKILL_KEYWORDS: Record<string, string[]> = {
+  'clarify': ['clarify', 'requirement', '요구사항', '명확', 'unclear', 'ambiguous', 'specify', '정의'],
+  'commit': ['commit', 'git commit', '커밋', 'stage', 'push'],
+  'review-pr': ['review', 'pr', 'pull request', 'code review', '리뷰', 'PR'],
+  'handoff': ['handoff', 'hand off', 'context', '핸드오프', '인수인계', 'transfer'],
+  'gha': ['github action', 'gha', 'workflow', 'ci', 'cd', 'pipeline', 'build fail', 'action fail'],
+}
+
+// Words that indicate NO skill should be suggested (must match as whole word)
+const NEGATIVE_KEYWORDS = ['hello', 'hi', 'hey', '안녕', 'thanks', '감사', 'bye', 'debug', 'what is', 'how to', 'explain']
+
+// Helper: check if keyword matches as whole word (not substring)
+function matchesWholeWord(text: string, keyword: string): boolean {
+  // For multi-word keywords, just use includes
+  if (keyword.includes(' ')) {
+    return text.includes(keyword)
+  }
+  // For single words, use word boundary regex
+  const regex = new RegExp(`\\b${keyword}\\b`, 'i')
+  return regex.test(text)
+}
+
+interface KeywordResult {
+  matches: SkillMatch[]
+  skipLLM: boolean  // true if we're confident there's no match (negative keywords)
+}
+
+function keywordMatch(prompt: string, availableSkills: string[]): KeywordResult {
+  const lower = prompt.toLowerCase()
+
+  // Check negative keywords first - skip LLM entirely for these
+  for (const neg of NEGATIVE_KEYWORDS) {
+    if (matchesWholeWord(lower, neg)) {
+      return { matches: [], skipLLM: true }
+    }
+  }
+
+  const matches: SkillMatch[] = []
+
+  for (const [skill, keywords] of Object.entries(SKILL_KEYWORDS)) {
+    // Only match if skill is in available skills
+    if (!availableSkills.includes(skill)) continue
+
+    for (const kw of keywords) {
+      if (lower.includes(kw.toLowerCase())) {
+        matches.push({ skill, confidence: 0.9 })
+        break
+      }
+    }
+  }
+
+  // If we found matches, skip LLM. If no matches, try LLM as fallback.
+  return { matches, skipLLM: matches.length > 0 }
 }
 
 // POST: Analyze prompt and suggest matching skills via OpenRouter proxy
@@ -71,10 +134,20 @@ export async function POST(req: Request) {
       return Response.json({ error: 'prompt and skills are required' }, { status: 400 })
     }
 
+    // Fast path: Try keyword matching first (no LLM needed)
+    const availableSkillNames = body.skills.map(s => s.name)
+    const keywordResult = keywordMatch(body.prompt, availableSkillNames)
+
+    if (keywordResult.skipLLM) {
+      // Keyword match found OR negative keyword detected - return immediately (< 10ms)
+      return Response.json({ matches: keywordResult.matches })
+    }
+
+    // Slow path: Fall back to LLM for ambiguous prompts (no keyword match, no negative keywords)
     // Build LLM request
     const skillsJson = JSON.stringify(body.skills)
     const llmPayload = {
-      model: 'x-ai/grok-3-mini-beta',
+      model: 'x-ai/grok-4-fast',
       messages: [
         {
           role: 'system',

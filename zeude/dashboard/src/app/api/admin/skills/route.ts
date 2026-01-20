@@ -1,5 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { getSession } from '@/lib/session'
+import { hasAllowedTools, generateSkillRules } from '@/lib/skill-utils'
 
 // Maximum content size: 100KB
 const MAX_CONTENT_SIZE = 100 * 1024
@@ -58,7 +59,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json()
-    const { name, slug, description, content, teams = [], isGlobal = false } = body
+    const { name, slug, description, content, teams = [], isGlobal = false, isGeneral = false } = body
 
     if (!name || typeof name !== 'string') {
       return Response.json({ error: 'Name is required' }, { status: 400 })
@@ -86,6 +87,10 @@ export async function POST(req: Request) {
 
     const supabase = createServerClient()
 
+    // Check if this is a command (has allowed-tools) - skip LLM generation
+    const isCommand = hasAllowedTools(content)
+
+    // Initial insert
     const { data: skill, error } = await supabase
       .from('zeude_skills')
       .insert({
@@ -95,6 +100,7 @@ export async function POST(req: Request) {
         content,
         teams: isGlobal ? [] : teams,
         is_global: isGlobal,
+        is_general: isGeneral,
         status: 'active',
         created_by: session.user.id,
       })
@@ -107,6 +113,28 @@ export async function POST(req: Request) {
       }
       console.error('Failed to create skill:', error)
       return Response.json({ error: 'Failed to create skill' }, { status: 500 })
+    }
+
+    // Generate keywords and hint using LLM (only for non-command skills)
+    if (!isCommand) {
+      try {
+        const rules = await generateSkillRules(name, description, content)
+
+        // Update skill with generated rules
+        await supabase
+          .from('zeude_skills')
+          .update({
+            keywords: rules.keywords,
+            hint: rules.hint,
+          })
+          .eq('id', skill.id)
+
+        skill.keywords = rules.keywords
+        skill.hint = rules.hint
+      } catch (err) {
+        console.error('Failed to generate skill rules:', err)
+        // Non-fatal: skill is created, just without auto-generated rules
+      }
     }
 
     return Response.json({ skill })

@@ -21,6 +21,50 @@ CONFIG_DIR="$HOME/.zeude"
 printf "${GREEN}Zeude Installer${NC}\n"
 echo "======================================"
 
+# Check and install jq (required for hooks)
+check_jq() {
+    if command -v jq &> /dev/null; then
+        return 0
+    fi
+
+    printf "${YELLOW}Installing jq (required for hooks)...${NC}\n"
+
+    local os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+    case "$os" in
+        darwin)
+            if command -v brew &> /dev/null; then
+                brew install jq
+            else
+                printf "${RED}Please install jq: brew install jq${NC}\n"
+                return 1
+            fi
+            ;;
+        linux)
+            if command -v apt-get &> /dev/null; then
+                sudo apt-get update && sudo apt-get install -y jq
+            elif command -v yum &> /dev/null; then
+                sudo yum install -y jq
+            elif command -v apk &> /dev/null; then
+                sudo apk add jq
+            else
+                printf "${RED}Please install jq manually${NC}\n"
+                return 1
+            fi
+            ;;
+        *)
+            printf "${RED}Please install jq manually${NC}\n"
+            return 1
+            ;;
+    esac
+}
+
+echo -n "Checking jq... "
+if command -v jq &> /dev/null; then
+    printf "${GREEN}$(jq --version)${NC}\n"
+else
+    check_jq || printf "${YELLOW}jq not installed (hooks may not work)${NC}\n"
+fi
+
 # Detect OS and architecture
 detect_platform() {
     local os arch

@@ -1,0 +1,88 @@
+import { createServerClient } from '@/lib/supabase'
+import { rateLimit } from '@/lib/rate-limit'
+import { AGENT_KEY_PATTERN } from '@/lib/prompt-utils'
+import { hasAllowedTools } from '@/lib/skill-utils'
+
+interface SkillRule {
+  isGeneral: boolean
+  keywords: string[]
+  hint: string
+  description: string
+}
+
+// GET: Fetch skill rules for hook matching
+export async function GET(req: Request) {
+  try {
+    // Extract agent key from Authorization header
+    const authHeader = req.headers.get('Authorization')
+    const agentKey = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null
+
+    if (!agentKey || !AGENT_KEY_PATTERN.test(agentKey)) {
+      return Response.json({ error: 'Invalid agent key' }, { status: 401 })
+    }
+
+    // Rate limiting: 10 requests per minute
+    const rateLimitResult = rateLimit(`skill-rules:${agentKey}`, { limit: 10, windowMs: 60 * 1000 })
+
+    if (!rateLimitResult.success) {
+      return Response.json(
+        { error: 'Too many requests' },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(Math.ceil((rateLimitResult.resetAt - Date.now()) / 1000)),
+          },
+        }
+      )
+    }
+
+    const supabase = createServerClient()
+
+    // Find user by agent key
+    const { data: user, error: userError } = await supabase
+      .from('zeude_users')
+      .select('id, team, status')
+      .eq('agent_key', agentKey)
+      .single()
+
+    if (userError || !user || user.status !== 'active') {
+      return Response.json({ error: 'Invalid or inactive user' }, { status: 401 })
+    }
+
+    // Fetch skills with rules - filter at SQL level for efficiency
+    // Note: We still need 'content' to check hasAllowedTools; consider adding is_command column
+    const { data: skills, error: skillsError } = await supabase
+      .from('zeude_skills')
+      .select('slug, description, content, keywords, hint, is_general, is_global, teams')
+      .eq('status', 'active')
+      .or(`is_global.eq.true,teams.cs.{${user.team || ''}}`)
+
+    if (skillsError) {
+      console.error('Failed to fetch skills:', skillsError)
+      return Response.json({ error: 'Failed to fetch skills' }, { status: 500 })
+    }
+
+    const applicableSkills = skills || []
+
+    // Build skill-rules.json format
+    // Exclude commands (skills with allowed-tools)
+    const rules: Record<string, SkillRule> = {}
+
+    for (const skill of applicableSkills) {
+      // Skip commands (have allowed-tools in content)
+      if (hasAllowedTools(skill.content)) continue
+
+      rules[skill.slug] = {
+        isGeneral: skill.is_general || false,
+        keywords: skill.keywords || [],
+        hint: skill.hint || skill.description || '',
+        description: skill.description || '',
+      }
+    }
+
+    return Response.json(rules)
+  } catch (err) {
+    console.error('Skill rules error:', err)
+    return Response.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
