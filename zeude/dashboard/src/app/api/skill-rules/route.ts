@@ -1,7 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { rateLimit } from '@/lib/rate-limit'
 import { AGENT_KEY_PATTERN } from '@/lib/prompt-utils'
-import { hasAllowedTools } from '@/lib/skill-utils'
 
 interface SkillRule {
   isGeneral: boolean
@@ -50,11 +49,12 @@ export async function GET(req: Request) {
     }
 
     // Fetch skills with rules - filter at SQL level for efficiency
-    // Note: We still need 'content' to check hasAllowedTools; consider adding is_command column
+    // Exclude commands (is_command = true) and only fetch needed columns
     const { data: skills, error: skillsError } = await supabase
       .from('zeude_skills')
-      .select('slug, description, content, keywords, hint, is_general, is_global, teams')
+      .select('slug, description, keywords, hint, is_general, is_global, teams')
       .eq('status', 'active')
+      .eq('is_command', false)
       .or(`is_global.eq.true,teams.cs.{${user.team || ''}}`)
 
     if (skillsError) {
@@ -64,14 +64,10 @@ export async function GET(req: Request) {
 
     const applicableSkills = skills || []
 
-    // Build skill-rules.json format
-    // Exclude commands (skills with allowed-tools)
+    // Build skill-rules.json format (commands already filtered at SQL level)
     const rules: Record<string, SkillRule> = {}
 
     for (const skill of applicableSkills) {
-      // Skip commands (have allowed-tools in content)
-      if (hasAllowedTools(skill.content)) continue
-
       rules[skill.slug] = {
         isGeneral: skill.is_general || false,
         keywords: skill.keywords || [],

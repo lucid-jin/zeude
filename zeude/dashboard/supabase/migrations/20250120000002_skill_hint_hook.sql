@@ -58,18 +58,17 @@ while IFS=$''\t'' read -r skill_slug is_general hint keywords_csv; do
     continue
   fi
 
-  # Specific skills: check keywords
+  # Specific skills: check keywords (already lowercased by jq)
   IFS='','' read -ra kw_array <<< "$keywords_csv"
   for kw in "${kw_array[@]}"; do
-    kw_lower=$(echo "$kw" | tr ''[:upper:]'' ''[:lower:]'' | xargs)
-    [ -z "$kw_lower" ] && continue
-    if [[ "$PROMPT_LOWER" == *"$kw_lower"* ]]; then
+    [ -z "$kw" ] && continue
+    if [[ "$PROMPT_LOWER" == *"$kw"* ]]; then
       MATCHED_HINTS="${MATCHED_HINTS}- /${skill_slug} - ${hint} [MATCHED]
 "
       break
     fi
   done
-done < <(jq -r ''to_entries[] | "\(.key)\t\(.value.isGeneral // false)\t\(.value.hint // "")\t\(.value.keywords // [] | join(","))"'' "$RULES_FILE" 2>/dev/null)
+done < <(jq -r ''to_entries[] | "\(.key)\t\(.value.isGeneral // false)\t\(.value.hint // "")\t\(.value.keywords // [] | map(ascii_downcase) | join(","))"'' "$RULES_FILE" 2>/dev/null)
 
 # If no hints, pass through unchanged
 if [ -z "$GENERAL_HINTS" ] && [ -z "$MATCHED_HINTS" ]; then

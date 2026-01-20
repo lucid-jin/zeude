@@ -21,41 +21,35 @@ CONFIG_DIR="$HOME/.zeude"
 printf "${GREEN}Zeude Installer${NC}\n"
 echo "======================================"
 
-# Check and install jq (required for hooks)
+# Check jq (required for hooks) - no auto-install to avoid sudo/CI issues
 check_jq() {
     if command -v jq &> /dev/null; then
         return 0
     fi
 
-    printf "${YELLOW}Installing jq (required for hooks)...${NC}\n"
+    printf "${YELLOW}jq is required for hooks but not installed.${NC}\n"
 
     local os="$(uname -s | tr '[:upper:]' '[:lower:]')"
     case "$os" in
         darwin)
-            if command -v brew &> /dev/null; then
-                brew install jq
-            else
-                printf "${RED}Please install jq: brew install jq${NC}\n"
-                return 1
-            fi
+            printf "${RED}Please install jq: brew install jq${NC}\n"
             ;;
         linux)
             if command -v apt-get &> /dev/null; then
-                sudo apt-get update && sudo apt-get install -y jq
+                printf "${RED}Please install jq: sudo apt-get install -y jq${NC}\n"
             elif command -v yum &> /dev/null; then
-                sudo yum install -y jq
+                printf "${RED}Please install jq: sudo yum install -y jq${NC}\n"
             elif command -v apk &> /dev/null; then
-                sudo apk add jq
+                printf "${RED}Please install jq: sudo apk add jq${NC}\n"
             else
                 printf "${RED}Please install jq manually${NC}\n"
-                return 1
             fi
             ;;
         *)
             printf "${RED}Please install jq manually${NC}\n"
-            return 1
             ;;
     esac
+    return 1
 }
 
 echo -n "Checking jq... "

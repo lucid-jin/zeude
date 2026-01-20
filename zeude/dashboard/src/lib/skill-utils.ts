@@ -102,8 +102,13 @@ Generate keywords and hint for this skill.`
     const cleanContent = content.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
     const parsed = JSON.parse(cleanContent)
 
+    // Validate keywords are all strings
+    const validKeywords = Array.isArray(parsed.keywords)
+      ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+      : []
+
     return {
-      keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [skillName.toLowerCase()],
+      keywords: validKeywords.length > 0 ? validKeywords : [skillName.toLowerCase()],
       hint: typeof parsed.hint === 'string' ? parsed.hint : (skillDescription || `Use /${skillName} skill`),
     }
   } catch (err) {

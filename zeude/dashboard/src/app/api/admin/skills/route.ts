@@ -101,6 +101,7 @@ export async function POST(req: Request) {
         teams: isGlobal ? [] : teams,
         is_global: isGlobal,
         is_general: isGeneral,
+        is_command: isCommand,
         status: 'active',
         created_by: session.user.id,
       })
@@ -116,6 +117,7 @@ export async function POST(req: Request) {
     }
 
     // Generate keywords and hint using LLM (only for non-command skills)
+    let updatedSkill = skill
     if (!isCommand) {
       try {
         const rules = await generateSkillRules(name, description, content)
@@ -129,15 +131,15 @@ export async function POST(req: Request) {
           })
           .eq('id', skill.id)
 
-        skill.keywords = rules.keywords
-        skill.hint = rules.hint
+        // Create new object instead of mutating DB response
+        updatedSkill = { ...skill, keywords: rules.keywords, hint: rules.hint }
       } catch (err) {
         console.error('Failed to generate skill rules:', err)
         // Non-fatal: skill is created, just without auto-generated rules
       }
     }
 
-    return Response.json({ skill })
+    return Response.json({ skill: updatedSkill })
   } catch (err) {
     console.error('Skill create error:', err)
     return Response.json({ error: 'Internal server error' }, { status: 500 })
