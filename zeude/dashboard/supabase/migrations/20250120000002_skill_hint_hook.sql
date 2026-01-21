@@ -80,16 +80,35 @@ if [ -z "$GENERAL_HINTS" ] && [ -z "$MATCHED_HINTS" ]; then
   exit 0
 fi
 
+# Count matched skills
+MATCHED_COUNT=$(echo -n "$MATCHED_HINTS" | grep -c "^\-" || echo 0)
+
 # Output prompt with hints
-cat <<EOF
+if [ "$MATCHED_COUNT" -gt 0 ]; then
+  # Skills matched - instruct Claude to ask user
+  cat <<EOF
+$PROMPT_TEXT
+
+<skill-suggestion>
+🎯 MATCHED SKILLS (use AskUserQuestion to let user choose):
+${MATCHED_HINTS}
+IMPORTANT: Use AskUserQuestion tool to ask the user which skill to use.
+- Show each matched skill as an option
+- Add "Continue without skill" as the last option
+- If user selects a skill, invoke it with the Skill tool
+</skill-suggestion>
+EOF
+else
+  # Only general skills - just inform
+  cat <<EOF
 $PROMPT_TEXT
 
 ---
 🎯 AVAILABLE SKILLS:
-${GENERAL_HINTS}${MATCHED_HINTS}
-필요시 위 스킬을 사용하세요.
+${GENERAL_HINTS}
 ---
 EOF
+fi
 
 exit 0',
   'bash',
