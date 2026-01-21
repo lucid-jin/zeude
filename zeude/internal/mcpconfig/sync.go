@@ -1294,6 +1294,71 @@ func saveManagedSkills(path string, skills []string) error {
 	return writeFileAtomic(path, data, 0644)
 }
 
+// syncSkillRules fetches skill-rules.json from dashboard API and saves to ~/.claude/skill-rules.json.
+// This file is used by the Skill Hint hook for fast local keyword matching.
+func syncSkillRules(agentKey string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), ConfigFetchTimeout)
+	defer cancel()
+
+	url := fmt.Sprintf("%s/api/skill-rules", getDashboardURL())
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("User-Agent", "zeude-cli/1.0")
+	req.Header.Set("Authorization", "Bearer "+agentKey)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("skill-rules fetch failed: %d", resp.StatusCode)
+	}
+
+	// Limit response size
+	limitedReader := io.LimitReader(resp.Body, MaxResponseSize)
+	data, err := io.ReadAll(limitedReader)
+	if err != nil {
+		return fmt.Errorf("failed to read response: %w", err)
+	}
+
+	// Validate JSON
+	var rules map[string]interface{}
+	if err := json.Unmarshal(data, &rules); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+
+	// Write to ~/.claude/skill-rules.json
+	home, err := getHomeDir()
+	if err != nil {
+		return err
+	}
+
+	claudeDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(claudeDir, 0755); err != nil {
+		return fmt.Errorf("failed to create .claude dir: %w", err)
+	}
+
+	rulesPath := filepath.Join(claudeDir, "skill-rules.json")
+	written, err := writeFileIfChanged(rulesPath, data, 0644)
+	if err != nil {
+		return fmt.Errorf("failed to write skill-rules: %w", err)
+	}
+
+	if written {
+		logDebug("synced skill-rules.json (%d rules)", len(rules))
+	} else {
+		logDebug("skill-rules.json unchanged")
+	}
+
+	return nil
+}
+
 // SyncResult contains user information from the sync process.
 // Used to inject user attributes into OTEL telemetry and display status.
 type SyncResult struct {
@@ -1430,6 +1495,12 @@ func Sync() SyncResult {
 	if err := installSkills(config.Skills); err != nil {
 		logError("skill install failed: %v", err)
 		// Non-fatal: continue with sync
+	}
+
+	// Sync skill-rules.json for Skill Hint hook
+	if err := syncSkillRules(agentKey); err != nil {
+		logDebug("skill-rules sync failed: %v", err)
+		// Non-fatal: hook will work without rules (just no hints)
 	}
 
 	logDebug("sync complete: %d servers, %d hooks, %d skills", len(config.MCPServers), len(config.Hooks), len(config.Skills))
