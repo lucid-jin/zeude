@@ -110,7 +110,7 @@ Generate keywords and hint for this skill.`
 
     // Validate keywords are all strings
     const validKeywords = Array.isArray(parsed.keywords)
-      ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+      ? parsed.keywords.filter((k: unknown): k is string => typeof k === 'string' && (k as string).trim().length > 0)
       : []
 
     return {
