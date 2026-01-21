@@ -59,8 +59,11 @@ while IFS=$''\t'' read -r skill_slug is_general hint keywords_csv; do
   fi
 
   # Specific skills: check keywords (already lowercased by jq)
-  IFS='','' read -ra kw_array <<< "$keywords_csv"
-  for kw in "${kw_array[@]}"; do
+  # Use portable string splitting (works in bash/zsh/sh)
+  OLD_IFS="$IFS"
+  IFS='',''
+  for kw in $keywords_csv; do
+    IFS="$OLD_IFS"
     [ -z "$kw" ] && continue
     if [[ "$PROMPT_LOWER" == *"$kw"* ]]; then
       MATCHED_HINTS="${MATCHED_HINTS}- /${skill_slug} - ${hint} [MATCHED]
@@ -68,6 +71,7 @@ while IFS=$''\t'' read -r skill_slug is_general hint keywords_csv; do
       break
     fi
   done
+  IFS="$OLD_IFS"
 done < <(jq -r ''to_entries[] | "\(.key)\t\(.value.isGeneral // false)\t\(.value.hint // "")\t\(.value.keywords // [] | map(ascii_downcase) | join(","))"'' "$RULES_FILE" 2>/dev/null)
 
 # If no hints, pass through unchanged
@@ -95,4 +99,4 @@ exit 0',
   'active'
 );
 
-COMMENT ON MIGRATION IS 'Add Skill Hint hook using local skill-rules.json (replaces LLM-based Skill Suggester)';
+-- Migration: Add Skill Hint hook using local skill-rules.json (replaces LLM-based Skill Suggester)

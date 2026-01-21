@@ -49,11 +49,17 @@ export async function generateSkillRules(
     messages: [
       {
         role: 'system',
-        content: `You analyze CLI skill definitions and generate:
-1. keywords: 5-10 trigger words/phrases (Korean and English) that indicate user wants this skill
-2. hint: A concise 1-2 sentence guidance for when to use this skill
+        content: `You analyze CLI skill definitions and generate trigger keywords for matching user prompts.
 
-Return JSON only: {"keywords": ["word1", "word2"], "hint": "When to use this skill"}`
+Rules for keywords:
+1. Include 10-15 keywords (Korean AND English)
+2. MUST include single-word triggers (e.g., "slack", "슬랙", "github", "깃허브")
+3. Include common phrases users might say (e.g., "이슈 만들어", "PR 리뷰")
+4. Include verb variations (e.g., "보내줘", "전송", "공유")
+5. Prefer shorter, more general keywords over long specific phrases
+6. Keywords should match substring - "슬랙" will match "슬랙으로 보내줘"
+
+Return JSON only: {"keywords": ["word1", "word2", ...], "hint": "1-2 sentence guidance"}`
       },
       {
         role: 'user',
