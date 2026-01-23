@@ -2,6 +2,10 @@
  * Skill utility functions for keyword/hint generation
  */
 
+// Skills excluded from suggestions and leaderboard stats
+// These are internal/testing skills that shouldn't count towards user metrics
+export const EXCLUDED_SKILLS = ['rate-limit-options'] as const
+
 // Check if skill content has allowed-tools (making it a command, not a skill)
 export function hasAllowedTools(content: string): boolean {
   // Check YAML frontmatter for allowed-tools or allowed_tools

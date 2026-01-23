@@ -2,6 +2,7 @@ import { getSession } from '@/lib/session'
 import { getClickHouseClient } from '@/lib/clickhouse'
 import { createServerClient } from '@/lib/supabase'
 import { calculateEfficiencyScore } from '@/lib/efficiency'
+import { EXCLUDED_SKILLS } from '@/lib/skill-utils'
 
 interface LeaderboardUser {
   rank: number
@@ -111,6 +112,7 @@ export async function GET(req: Request) {
         }),
 
         // Top 10 by skill usage (most skill invocations)
+        // Excludes internal/testing skills defined in EXCLUDED_SKILLS
         clickhouse.query({
           query: `
             SELECT
@@ -123,6 +125,7 @@ export async function GET(req: Request) {
               AND user_id != ''
               AND prompt_type IN ('skill', 'command')
               AND invoked_name != ''
+              AND invoked_name NOT IN (${EXCLUDED_SKILLS.map(s => `'${s}'`).join(', ')})
             GROUP BY user_id
             ORDER BY skill_count DESC
             LIMIT 10
@@ -131,11 +134,16 @@ export async function GET(req: Request) {
         }),
 
         // Skill adoption rate (how many users use skills)
+        // Excludes internal/testing skills defined in EXCLUDED_SKILLS
         clickhouse.query({
           query: `
             SELECT
               count(DISTINCT user_id) as total_users,
-              count(DISTINCT CASE WHEN prompt_type IN ('skill', 'command') THEN user_id END) as skill_users
+              count(DISTINCT CASE
+                WHEN prompt_type IN ('skill', 'command')
+                  AND invoked_name NOT IN (${EXCLUDED_SKILLS.map(s => `'${s}'`).join(', ')})
+                THEN user_id
+              END) as skill_users
             FROM ai_prompts
             WHERE timestamp >= now() - INTERVAL ${days} DAY
               AND user_id != ''

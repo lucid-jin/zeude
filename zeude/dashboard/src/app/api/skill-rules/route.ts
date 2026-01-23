@@ -1,6 +1,7 @@
 import { createServerClient } from '@/lib/supabase'
 import { rateLimit } from '@/lib/rate-limit'
 import { AGENT_KEY_PATTERN } from '@/lib/prompt-utils'
+import { EXCLUDED_SKILLS } from '@/lib/skill-utils'
 
 interface SkillRule {
   isGeneral: boolean
@@ -65,9 +66,14 @@ export async function GET(req: Request) {
     const applicableSkills = skills || []
 
     // Build skill-rules.json format (commands already filtered at SQL level)
+    // Also exclude skills in EXCLUDED_SKILLS list
     const rules: Record<string, SkillRule> = {}
 
     for (const skill of applicableSkills) {
+      // Skip excluded skills
+      if (EXCLUDED_SKILLS.includes(skill.slug as typeof EXCLUDED_SKILLS[number])) {
+        continue
+      }
       rules[skill.slug] = {
         isGeneral: skill.is_general || false,
         keywords: skill.keywords || [],
