@@ -12,6 +12,7 @@ export type Json =
 export type UserRole = 'admin' | 'member'
 export type UserStatus = 'active' | 'inactive'
 export type MCPServerStatus = 'active' | 'inactive'
+export type MCPServerType = 'subprocess' | 'http'
 
 export interface Database {
   public: {
@@ -139,9 +140,11 @@ export interface Database {
         Row: {
           id: string
           name: string
+          type: MCPServerType
           command: string
           args: string[]
           env: Record<string, string>
+          url: string | null
           teams: string[]
           is_global: boolean
           status: MCPServerStatus
@@ -152,9 +155,11 @@ export interface Database {
         Insert: {
           id?: string
           name: string
-          command: string
+          type?: MCPServerType
+          command?: string
           args?: string[]
           env?: Record<string, string>
+          url?: string | null
           teams?: string[]
           is_global?: boolean
           status?: MCPServerStatus
@@ -165,9 +170,11 @@ export interface Database {
         Update: {
           id?: string
           name?: string
+          type?: MCPServerType
           command?: string
           args?: string[]
           env?: Record<string, string>
+          url?: string | null
           teams?: string[]
           is_global?: boolean
           status?: MCPServerStatus

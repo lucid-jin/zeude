@@ -9,6 +9,7 @@
 |------|------|
 | `20250114000001_update_prompt_logger_with_uuid.sql` | Prompt Logger + Skill Tracker 훅 |
 | `20250119000001_skill_suggester_hook.sql` | Skill Suggester 훅 |
+| `20250211000001_add_http_mcp_type.sql` | MCP 서버에 HTTP 타입 지원 추가 |
 
 ---
 
@@ -461,8 +462,49 @@ TTL toDateTime(timestamp) + toIntervalDay(90);
 
 ---
 
+## Migration 3: HTTP MCP 타입 지원
+
+> MCP 서버에 HTTP 타입 지원 추가 (mcp-hub 게이트웨이 연동)
+
+```sql
+-- ============================================================================
+-- 1. type 컬럼 추가 (기본값: subprocess)
+-- ============================================================================
+ALTER TABLE zeude_mcp_servers
+  ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'subprocess';
+
+-- ============================================================================
+-- 2. url 컬럼 추가 (HTTP 타입 전용)
+-- ============================================================================
+ALTER TABLE zeude_mcp_servers
+  ADD COLUMN IF NOT EXISTS url text;
+
+-- ============================================================================
+-- 3. HTTP 타입은 command 필수가 아니므로 기존 NOT NULL 제약 변경
+-- ============================================================================
+ALTER TABLE zeude_mcp_servers
+  ALTER COLUMN command SET DEFAULT '';
+
+-- ============================================================================
+-- 4. 타입 유효성 검사 (subprocess 또는 http만 허용)
+-- ============================================================================
+ALTER TABLE zeude_mcp_servers
+  ADD CONSTRAINT zeude_mcp_servers_type_check
+  CHECK (type IN ('subprocess', 'http'));
+
+-- ============================================================================
+-- 5. HTTP 타입이면 url 필수
+-- ============================================================================
+ALTER TABLE zeude_mcp_servers
+  ADD CONSTRAINT zeude_mcp_servers_http_url_check
+  CHECK (type != 'http' OR url IS NOT NULL);
+```
+
+---
+
 ## 실행 순서
 
 1. Supabase SQL Editor에서 **Migration 1** 실행
 2. Supabase SQL Editor에서 **Migration 2** 실행
-3. 사용자가 `zeude sync` 실행하여 훅 동기화
+3. Supabase SQL Editor에서 **Migration 3** 실행
+4. 사용자가 `zeude sync` 실행하여 동기화
